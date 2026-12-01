@@ -55,7 +55,12 @@ public sealed class FormWindow : Window
         var control = new ComboBox() { ItemsSource = choices, DisplayMemberPath = "Label", SelectedValuePath = "Id", SelectedItem = choices.FirstOrDefault(x => x.Id == selected) };
         AutomationProperties.SetName(control, label); AutomationProperties.SetAutomationId(control, id); fields.Children.Add(control); return control;
     }
-    public void Note(string text) => fields.Children.Add(new TextBlock() { Text = text, Margin = new Thickness(0, 10, 0, 0), Foreground = Brushes.DimGray });
+    public void Note(string text) => fields.Children.Add(new TextBlock() { Text = text, Margin = new Thickness(0, 10, 0, 0), FontWeight = FontWeights.SemiBold });
+    /// <summary>A consequence line for actions that cut off access; kept visible, never a tooltip.</summary>
+    public void Warning(string text) => fields.Children.Add(new TextBlock() { Text = text, Margin = new Thickness(0, 8, 0, 0), Foreground = new SolidColorBrush(Color.FromRgb(146, 56, 45)) });
+    /// <summary>The primary button names the action instead of a generic "save".</summary>
+    public void Confirm(string verb) { save.Content = verb; confirmVerb = verb; }
+    string confirmVerb = "保存";
     public bool? Open(Func<object> makePayload) { payload = makePayload; initial = JsonSerializer.Serialize(payload(), ApiClient.Json); return ShowDialog(); }
     async void SaveClick(object sender, RoutedEventArgs args)
     {
@@ -69,7 +74,7 @@ public sealed class FormWindow : Window
         }
         catch (ApiException ex)
         {
-            if (pending?.HasUncertainResult != true) { pending = null; fields.IsEnabled = true; save.Content = "保存"; }
+            if (pending?.HasUncertainResult != true) { pending = null; fields.IsEnabled = true; save.Content = confirmVerb; }
             if (pending?.HasUncertainResult == true) { save.Content = "重试保存"; error.Text = "提交结果尚未确认。请重试同一操作。\n" + ex.UserMessage; }
             else error.Text = ex.UserMessage;
             if (ex.Code == "REVISION_CONFLICT" && ReloadVersion is not null) reload.Visibility = Visibility.Visible;

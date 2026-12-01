@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using Team.Core;
 
 namespace Team;
@@ -43,17 +44,27 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             ShowError(FormWindow.Explain(ex));
-            if (host?.IsRunning != true) { StatusText.Text = "服务未连接"; EmptyProject.Text = "尚未连接"; }
+            if (host?.IsRunning != true) { SetStatus("未连接", false); if (controller?.Current is null) ShowEmpty("未连接"); }
             if (host?.IsRunning != true || ex is ApiException { RequiresReconnect: true } || ex is System.Net.Http.HttpRequestException) Reconnect.Visibility = Visibility.Visible;
         }
         finally { if (!closed) SetBusy(false); }
+    }
+    // One status line: a colored dot carries the state, the text names it once.
+    void SetStatus(string text, bool connected)
+    {
+        StatusText.Text = text; StatusDot.ToolTip = text;
+        StatusDot.Fill = connected ? new SolidColorBrush(Color.FromRgb(52, 168, 83)) : new SolidColorBrush(Color.FromRgb(185, 185, 191));
+    }
+    void ShowEmpty(string text, bool offerProject = false)
+    {
+        EmptyProject.Text = text; EmptyProject.Visibility = Visibility.Visible; ContentTabs.Visibility = Visibility.Collapsed;
+        FirstProject.Visibility = offerProject ? Visibility.Visible : Visibility.Collapsed;
     }
     void ShowError(string text) { ErrorText.Text = text; ErrorPanel.Visibility = Visibility.Visible; }
     void ClearError() { ErrorText.Text = ""; ErrorPanel.Visibility = Visibility.Collapsed; }
     async Task ConnectAsync()
     {
-        RememberInput(); StatusText.Text = "正在连接…";
-        ContentTabs.Visibility = Visibility.Collapsed; EmptyProject.Visibility = Visibility.Visible; EmptyProject.Text = "正在连接…";
+        RememberInput(); SetStatus("正在连接…", false); ShowEmpty("正在连接…");
         if (host is not null) { var old = host; host = null; await old.DisposeAsync(); }
         var root = AppContext.BaseDirectory;
         host = await ServiceHost.StartAsync(Path.Combine(root, "runtime", "node.exe"), Path.Combine(root, "service", "packages", "service", "src", "desktop-entry.js"), database);
@@ -61,11 +72,12 @@ public partial class MainWindow : Window
         host.UnexpectedExit += () => Dispatcher.BeginInvoke(() =>
         {
             if (closed || host != observedHost) return;
-            ShowError("本地服务已退出。输入已保留，请重新连接。"); StatusText.Text = "服务未连接"; Reconnect.Visibility = Visibility.Visible; SetBusy(busy);
+            ShowError("本地服务已退出。输入已保留，请重新连接。"); SetStatus("未连接", false); Reconnect.Visibility = Visibility.Visible; SetBusy(busy);
         });
         if (controller is null) controller = new(host.Api); else controller.Reconnect(host.Api);
         Reconnect.Visibility = Visibility.Collapsed;
-        StatusText.Text = "Agent 未连接 · 内容仅保存在本机";
+        SetStatus("本机", true);
+        StatusDot.ToolTip = "本地服务已连接；内容只保存在本机，Agent 尚未接入。";
         await LoadProjects(wantedProject);
     }
     async Task LoadProjects(string? selected = null)
@@ -73,7 +85,7 @@ public partial class MainWindow : Window
         var list = await Api.GetAsync<Project[]>("projects");
         rendering = true; ProjectList.ItemsSource = list; ProjectList.SelectedItem = list.FirstOrDefault(p => p.Id == selected) ?? list.FirstOrDefault(); rendering = false;
         if (ProjectList.SelectedItem is Project p) { wantedProject = p.Id; await LoadProject(p.Id); ProjectList.ScrollIntoView(p); }
-        else { ProjectTitle.Text = "项目"; EmptyProject.Text = "暂无项目"; EmptyProject.Visibility = Visibility.Visible; ContentTabs.Visibility = Visibility.Collapsed; }
+        else { ProjectTitle.Text = ""; Title = "Team"; ShowEmpty("还没有项目", true); }
     }
     void RememberInput()
     {
@@ -83,9 +95,9 @@ public partial class MainWindow : Window
     }
     async Task LoadProject(string id)
     {
-        RememberInput(); ContentTabs.Visibility = Visibility.Collapsed; EmptyProject.Visibility = Visibility.Visible; EmptyProject.Text = "正在读取…";
-        ProjectTitle.Text = (ProjectList.Items.OfType<Project>().FirstOrDefault(x => x.Id == id))?.Name ?? "项目";
-        try { await controller!.SelectProjectAsync(id); } catch { EmptyProject.Text = "暂时无法读取"; throw; }
+        RememberInput(); ShowEmpty("正在读取…");
+        ProjectTitle.Text = (ProjectList.Items.OfType<Project>().FirstOrDefault(x => x.Id == id))?.Name ?? "";
+        try { await controller!.SelectProjectAsync(id); } catch { ShowEmpty("暂时无法读取"); throw; }
         if (controller.Current?.Project.Id != id) return;
         wantedProject = id; RenderProject();
     }
@@ -95,13 +107,13 @@ public partial class MainWindow : Window
         ProjectTitle.Text = data.Project.Name; Title = data.Project.Name + " — Team";
         ProjectTitle.ToolTip = string.IsNullOrWhiteSpace(data.Project.Description) ? null : data.Project.Description;
         System.Windows.Automation.AutomationProperties.SetHelpText(ProjectTitle, data.Project.Description);
-        EmptyProject.Visibility = Visibility.Collapsed; ContentTabs.Visibility = Visibility.Visible;
+        EmptyProject.Visibility = FirstProject.Visibility = Visibility.Collapsed; ContentTabs.Visibility = Visibility.Visible;
         messages = data.Messages.Items.ToList(); before = data.Messages.NextBefore; searching = false; SearchInput.Text = ""; ClearSearch.Visibility = Visibility.Collapsed;
         var input = controller!.Input(data.Project.Id);
-        var choices = new List<Choice> { new(null, "群聊") }; choices.AddRange(data.Members.Select(x => new Choice(x.Id, "仅 " + x.Label)));
+        var choices = new List<Choice> { new(null, "所有人") }; choices.AddRange(data.Members.Select(x => new Choice(x.Id, "仅 " + x.Label)));
         if (input.RecipientId is not null && choices.All(x => x.Id != input.RecipientId)) choices.Add(new(input.RecipientId, "原收件人（不可用）"));
         Recipient.ItemsSource = choices; Recipient.SelectedItem = choices.First(x => x.Id == input.RecipientId); MessageInput.Text = input.Body;
-        Recipient.IsEnabled = MessageInput.IsEnabled = input.Pending is null; SaveMessage.Content = input.Pending is null ? "保存消息" : "重试保存";
+        Recipient.IsEnabled = MessageInput.IsEnabled = input.Pending is null; SaveMessage.Content = input.Pending is null ? "保存" : "重试保存";
         RenderMessages(true); RenderTasks(); rendering = false;
     }
     void RenderMessages(bool bottom = false)
@@ -115,7 +127,14 @@ public partial class MainWindow : Window
         if (controller?.Current is not { } data) return;
         var selected = (TaskList.SelectedItem as Draft)?.Id;
         var tasks = data.Tasks.Where(x => x.State == (ShowArchived.IsChecked == true ? "archived" : "draft")).ToArray(); TaskList.ItemsSource = tasks; TaskList.SelectedItem = tasks.FirstOrDefault(x => x.Id == selected);
-        EmptyTasks.Visibility = tasks.Length == 0 ? Visibility.Visible : Visibility.Collapsed; ArchiveTask.Content = ShowArchived.IsChecked == true ? "恢复" : "归档";
+        EmptyTasks.Visibility = tasks.Length == 0 ? Visibility.Visible : Visibility.Collapsed; EmptyTasks.Text = ShowArchived.IsChecked == true ? "没有已归档任务" : "暂无任务";
+        ArchiveTask.Content = ShowArchived.IsChecked == true ? "恢复" : "归档"; TaskSelectionChanged(TaskList, null!);
+    }
+    // Actions that need a selected task are disabled until one is chosen, instead of erroring after a click.
+    void TaskSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var task = TaskList.SelectedItem as Draft;
+        ArchiveTask.IsEnabled = task is not null; EditTaskButton.IsEnabled = task is { State: "draft" };
     }
     async void ProjectChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -128,7 +147,7 @@ public partial class MainWindow : Window
     async void ReconnectClick(object sender, RoutedEventArgs e) { if (!busy) await Run(ConnectAsync); }
     async Task RefreshAfterSave(string id)
     {
-        try { await LoadProject(id); } catch (Exception ex) { EmptyProject.Text = "暂时无法读取"; ShowError("已保存，但刷新失败。请重新读取；不要重复新建。\n" + FormWindow.Explain(ex)); }
+        try { await LoadProject(id); } catch (Exception ex) { ShowEmpty("暂时无法读取"); ShowError("已保存，但刷新失败。请重新读取；不要重复新建。\n" + FormWindow.Explain(ex)); }
     }
     async void SaveMessageClick(object sender, RoutedEventArgs e) => await SaveMessageAsync();
     async Task SaveMessageAsync()
@@ -142,7 +161,7 @@ public partial class MainWindow : Window
             try { await input.Pending.ExecuteAsync<Message>(Api); }
             catch (ApiException ex)
             {
-                if (input.Pending?.HasUncertainResult != true) { input.Pending = null; MessageInput.IsEnabled = Recipient.IsEnabled = true; SaveMessage.Content = "保存消息"; throw; }
+                if (input.Pending?.HasUncertainResult != true) { input.Pending = null; MessageInput.IsEnabled = Recipient.IsEnabled = true; SaveMessage.Content = "保存"; throw; }
                 MessageInput.IsEnabled = Recipient.IsEnabled = false; SaveMessage.Content = "重试保存";
                 if (ex.RequiresReconnect) Reconnect.Visibility = Visibility.Visible;
                 throw new IOException("提交结果尚未确认。请重试同一条消息。\n" + ex.UserMessage, ex);
@@ -181,7 +200,7 @@ public partial class MainWindow : Window
         });
     }
     async void NewTaskClick(object sender, RoutedEventArgs e) => await EditTask(null);
-    async void EditTaskClick(object sender, RoutedEventArgs e) { if (TaskList.SelectedItem is Draft task) await EditTask(task); else if (!busy) ShowError("请选择一个任务。"); }
+    async void EditTaskClick(object sender, RoutedEventArgs e) { if (TaskList.SelectedItem is Draft task) await EditTask(task); }
     void TaskDoubleClick(object sender, MouseButtonEventArgs e) { if (TaskList.SelectedItem is Draft) EditTaskClick(sender, new()); }
     void TaskKey(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) { e.Handled = true; EditTaskClick(sender, new()); } }
     async Task EditTask(Draft? task)
@@ -203,10 +222,11 @@ public partial class MainWindow : Window
     async void ArchiveTaskClick(object sender, RoutedEventArgs e)
     {
         if (busy || controller?.SelectedId is not { } id) return;
-        if (TaskList.SelectedItem is not Draft task) { ShowError("请选择一个任务。"); return; }
+        if (TaskList.SelectedItem is not Draft task) return;
         await Run(async () =>
         {
-            var form = Form(task.State == "archived" ? "恢复任务" : "归档任务"); form.Note(task.Title);
+            var restore = task.State == "archived";
+            var form = Form(restore ? "恢复任务" : "归档任务"); form.Note(task.Title); form.Confirm(restore ? "恢复" : "归档");
             if (form.Open(() => new { kind = task.State == "archived" ? "restore_draft" : "archive_draft", project_id = id, task_id = task.Id, expected_revision = task.Revision }) == true) await RefreshAfterSave(id);
         });
     }
@@ -218,9 +238,9 @@ public partial class MainWindow : Window
     async void ProgressClick(object sender, RoutedEventArgs e)
     {
         if (busy || controller?.SelectedId is not { } id) return;
-        await Run(async () => { var data = await Api.GetAsync<ProjectSnapshot>("projects/" + id); var p = data.Progress; MessageBox.Show(this, $"成员　{p.RegisteredMembers}\n已连接　{p.ConnectedMembers}\n任务草稿　{p.DraftTasks}\n已归档　{p.ArchivedTasks}\n模型调用　{p.ModelCalls}\n\n尚未启用 Agent 执行。", "进度", MessageBoxButton.OK, MessageBoxImage.Information); });
+        await Run(async () => { var data = await Api.GetAsync<ProjectSnapshot>("projects/" + id); var p = data.Progress; MessageBox.Show(this, $"成员　{p.RegisteredMembers}\n已连接　{p.ConnectedMembers}\n任务　{p.DraftTasks}\n已归档　{p.ArchivedTasks}\n模型调用　{p.ModelCalls}", "进度", MessageBoxButton.OK, MessageBoxImage.None); });
     }
-    void AboutClick(object sender, RoutedEventArgs e) => MessageBox.Show(this, "Team 0.3.0 · 原生 Windows 工作台\n\n" + database + "\n\n" + (host?.Diagnostic ?? "") + "\n原客户端接入与强制隔离尚未验证。", "关于 Team", MessageBoxButton.OK, MessageBoxImage.Information);
+    void AboutClick(object sender, RoutedEventArgs e) => MessageBox.Show(this, "Team 0.3.0\n\n" + database + "\n\n" + (host?.Diagnostic ?? ""), "关于 Team", MessageBoxButton.OK, MessageBoxImage.None);
     void OnKey(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.F5) { e.Handled = true; RefreshClick(sender, new()); }
@@ -234,7 +254,7 @@ public partial class MainWindow : Window
         if (busy) { ShowError("操作尚未完成，请稍后关闭。"); return; }
         RememberInput();
         if ((controller?.HasUnsavedInput == true) && MessageBox.Show(this, "有尚未保存或未确认的内容。仍要关闭吗？", "Team", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-        closing = true; SetBusy(true); StatusText.Text = "正在关闭…";
+        closing = true; SetBusy(true); SetStatus("正在关闭…", false);
         try { if (host is not null) await host.DisposeAsync(); }
         catch (Exception ex) { MessageBox.Show(this, "服务退出检查失败：" + FormWindow.Explain(ex), "Team", MessageBoxButton.OK, MessageBoxImage.Error); }
         finally { host = null; closed = true; Close(); }

@@ -11,12 +11,18 @@ public partial class MembersWindow : Window
     bool busy;
     public MembersWindow(Window owner, string project, Func<IWorkspaceApi> api, Func<Task> reconnect) { InitializeComponent(); Owner = owner; this.project = project; this.api = api; this.reconnect = reconnect; Closing += (_, e) => { if (busy) e.Cancel = true; }; }
     async Task Run(Func<Task> action) { if (busy) return; busy = true; Feedback.Text = ""; try { await action(); } catch (Exception ex) { Feedback.Text = FormWindow.Explain(ex); } finally { busy = false; } }
-    async Task Load() { var selected = (MemberList.SelectedItem as Member)?.Id; var snapshot = await api().GetAsync<ProjectSnapshot>("projects/" + project); MemberList.ItemsSource = snapshot.Members; MemberList.SelectedItem = snapshot.Members.FirstOrDefault(x => x.Id == selected); Empty.Visibility = snapshot.Members.Length == 0 ? Visibility.Visible : Visibility.Collapsed; }
+    async Task Load() { var selected = (MemberList.SelectedItem as Member)?.Id; var snapshot = await api().GetAsync<ProjectSnapshot>("projects/" + project); MemberList.ItemsSource = snapshot.Members; MemberList.SelectedItem = snapshot.Members.FirstOrDefault(x => x.Id == selected); Empty.Visibility = snapshot.Members.Length == 0 ? Visibility.Visible : Visibility.Collapsed; SelectionChanged(MemberList, null!); }
     async Task Saved() { try { await Load(); } catch (Exception ex) { Feedback.Text = "已保存，但刷新失败。\n" + FormWindow.Explain(ex); } }
     async void OnLoaded(object sender, RoutedEventArgs e) => await Run(Load);
     async void RefreshClick(object sender, RoutedEventArgs e) => await Run(Load);
     async void AddClick(object sender, RoutedEventArgs e) => await Edit(null);
-    async void EditClick(object sender, RoutedEventArgs e) { if (MemberList.SelectedItem is Member m) await Edit(m); else Feedback.Text = "请选择一个成员。"; }
+    async void EditClick(object sender, RoutedEventArgs e) { if (MemberList.SelectedItem is Member m) await Edit(m); }
+    void SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        var m = MemberList.SelectedItem as Member;
+        EditButton.IsEnabled = StateButton.IsEnabled = m is not null;
+        StateButton.Content = m?.State == "inactive" ? "启用" : "停用";
+    }
     void DoubleClick(object sender, MouseButtonEventArgs e) { if (MemberList.SelectedItem is Member) EditClick(sender, new()); }
     async Task Edit(Member? member)
     {
@@ -34,11 +40,13 @@ public partial class MembersWindow : Window
     }
     async void StateClick(object sender, RoutedEventArgs e)
     {
-        if (MemberList.SelectedItem is not Member m) { Feedback.Text = "请选择一个成员。"; return; }
+        if (MemberList.SelectedItem is not Member m) return;
         await Run(async () =>
         {
             var state = m.State == "active" ? "inactive" : "active";
-            var form = new FormWindow(this, state == "inactive" ? "停用成员" : "启用成员", api) { ReconnectSession = reconnect }; form.Note(m.Name); var revision = m.Revision;
+            var form = new FormWindow(this, state == "inactive" ? "停用成员" : "启用成员", api) { ReconnectSession = reconnect }; form.Note(m.Name);
+            if (state == "inactive") form.Warning("停用后，该成员现有的连接和任务授权会立即撤销，需重新邀请才能再次接入。");
+            form.Confirm(state == "inactive" ? "停用" : "启用"); var revision = m.Revision;
             form.ReloadVersion = async () => { var data = await api().GetAsync<ProjectSnapshot>("projects/" + project); revision = data.Members.Single(x => x.Id == m.Id).Revision; };
             if (form.Open(() => new { kind = "set_member_state", project_id = project, member_id = m.Id, expected_revision = revision, state }) == true) await Saved();
         });
