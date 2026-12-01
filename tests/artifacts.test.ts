@@ -128,5 +128,10 @@ test("workspace OpenAPI separates owner cookie/CSRF from execution feed Bearer",
     openapi.components.schemas.workspace_feed_request.additionalProperties,
     false,
   );
-  assert.equal(openapi.components.schemas.WorkspaceCommand.oneOf.length, 9);
+  assert.equal(openapi.components.schemas.WorkspaceCommand.oneOf.length, 10);
+  assert.ok(
+    openapi.components.schemas.WorkspaceCommand.oneOf.some(
+      (s: any) => s.$ref === "#/components/schemas/workspace_update_project",
+    ),
+  );
 });

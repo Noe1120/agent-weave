@@ -168,6 +168,22 @@ export class WorkspaceService {
         });
         return p;
       }
+      case "update_project": {
+        const p = this.projectRow(q.project_id);
+        if (p.revision !== q.expected_revision)
+          reject(409, "REVISION_CONFLICT");
+        this.store.db
+          .prepare(
+            "UPDATE workspace_projects SET name=?,description=?,revision=? WHERE id=?",
+          )
+          .run(
+            q.name.trim(),
+            q.description.trim(),
+            nextRevision(p.revision),
+            p.id,
+          );
+        return this.projectRow(p.id);
+      }
       case "add_member": {
         if (
           this.store.db
@@ -341,13 +357,22 @@ export class WorkspaceService {
       }
     }
   }
-  projects(token: string): Project[] {
+  /** Most recently active first; the preview is the owner's own latest message. */
+  projects(
+    token: string,
+  ): (Project & { last_message: string | null; last_activity_at: string })[] {
     this.auth.authorize(token);
     return this.store.db
       .prepare(
-        "SELECT * FROM workspace_projects ORDER BY created_at DESC,rowid DESC",
+        `SELECT p.*,
+           (SELECT substr(m.body,1,120) FROM workspace_messages m WHERE m.project_id=p.id ORDER BY m.sequence DESC LIMIT 1) last_message,
+           COALESCE((SELECT m.created_at FROM workspace_messages m WHERE m.project_id=p.id ORDER BY m.sequence DESC LIMIT 1), p.created_at) last_activity_at
+         FROM workspace_projects p ORDER BY last_activity_at DESC, p.rowid DESC`,
       )
-      .all() as unknown as Project[];
+      .all() as unknown as (Project & {
+      last_message: string | null;
+      last_activity_at: string;
+    })[];
   }
   project(token: string, id: string) {
     this.auth.authorize(token);

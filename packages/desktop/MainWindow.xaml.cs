@@ -36,7 +36,7 @@ public partial class MainWindow : Window
         var open = !value && host?.IsRunning == true && controller?.Current is not null;
         ContentTabs.IsEnabled = RailConversation.IsEnabled = RailTasks.IsEnabled = open;
         RefreshButton.IsEnabled = !value && host?.IsRunning == true && wantedProject is not null;
-        MembersButton.IsEnabled = FindButton.IsEnabled = open;
+        MembersButton.IsEnabled = FindButton.IsEnabled = EditProjectButton.IsEnabled = AttentionAction.IsEnabled = open;
         Reconnect.IsEnabled = !value;
     }
     async Task Run(Func<Task> work)
@@ -65,6 +65,39 @@ public partial class MainWindow : Window
     void ShowError(string text) { ErrorText.Text = text; ErrorPanel.Visibility = Visibility.Visible; }
     void ClearError() { ErrorText.Text = ""; ErrorPanel.Visibility = Visibility.Collapsed; }
     void DismissErrorClick(object sender, RoutedEventArgs e) => ClearError();
+    // The one next step this project needs from its owner, with a button that does it.
+    enum Next { None, AddMember, NewTask }
+    Next next;
+    void RenderAttention(ProjectSnapshot data)
+    {
+        next = data.Members.All(m => m.State != "active") ? Next.AddMember : data.Tasks.All(t => t.State != "draft") ? Next.NewTask : Next.None;
+        AttentionBar.Visibility = next == Next.None ? Visibility.Collapsed : Visibility.Visible;
+        (AttentionText.Text, AttentionAction.Content) = next switch
+        {
+            Next.AddMember => ("还没有成员。", "添加成员"),
+            Next.NewTask => ("还没有任务。", "新建任务"),
+            _ => ("", "")
+        };
+    }
+    async void AttentionActionClick(object sender, RoutedEventArgs e)
+    {
+        if (next == Next.AddMember) MembersClick(sender, e);
+        else if (next == Next.NewTask) { RailTasks.IsChecked = true; await EditTask(null); }
+    }
+    async void EditProjectClick(object sender, RoutedEventArgs e)
+    {
+        if (busy || controller?.Current is not { } data) return;
+        await Run(async () =>
+        {
+            var p = data.Project; var revision = p.Revision;
+            var form = Form("编辑项目"); var name = form.Text("名称", "ProjectName", p.Name, 80); var description = form.Text("描述", "ProjectDescription", p.Description, 4000, true);
+            form.ReloadVersion = async () => { var latest = await Api.GetAsync<ProjectSnapshot>("projects/" + p.Id); revision = latest.Project.Revision; };
+            if (form.Open(() => new { kind = "update_project", project_id = p.Id, expected_revision = revision, name = name.Text, description = description.Text }) == true)
+            {
+                try { await LoadProjects(p.Id); } catch (Exception ex) { ShowError("已保存，但刷新失败。\n" + FormWindow.Explain(ex)); }
+            }
+        });
+    }
     static string Stats(Progress p) => $"{p.RegisteredMembers} 名成员 · {p.ConnectedMembers} 已连接 · {p.DraftTasks} 个任务";
     async Task ConnectAsync()
     {
@@ -110,6 +143,7 @@ public partial class MainWindow : Window
         var data = Current; rendering = true;
         ProjectTitle.Text = data.Project.Name; Title = data.Project.Name + " — Team";
         ProjectStats.Text = Stats(data.Progress); ProjectStats.Visibility = Visibility.Visible;
+        RenderAttention(data);
         ProjectTitle.ToolTip = string.IsNullOrWhiteSpace(data.Project.Description) ? null : data.Project.Description;
         System.Windows.Automation.AutomationProperties.SetHelpText(ProjectTitle, data.Project.Description);
         EmptyProject.Visibility = FirstProject.Visibility = Visibility.Collapsed; ContentTabs.Visibility = Visibility.Visible;

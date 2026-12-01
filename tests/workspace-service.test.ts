@@ -16,6 +16,73 @@ function setup() {
     }) as any;
   return { store, w, session, call };
 }
+test("owner renames a project with revision check and the list orders by latest message", () => {
+  let time = Date.parse("2026-12-01T00:00:00Z");
+  const store = new Store();
+  const w = new WorkspaceService(store, () => time);
+  const session = w.auth.pair(w.auth.newPairing().code);
+  const call = (kind: string, extra: Record<string, unknown> = {}) =>
+    w.command(session.token, session.csrf, {
+      kind,
+      action_id: randomUUID(),
+      ...extra,
+    }) as any;
+  try {
+    const a = call("create_project", { name: "甲", description: "" });
+    time += 1000;
+    const b = call("create_project", { name: "乙", description: "" });
+    assert.deepEqual(
+      w.projects(session.token).map((p) => p.id),
+      [b.id, a.id],
+    );
+    time += 1000;
+    call("send_message", {
+      project_id: a.id,
+      body: "甲的最新消息",
+      audience: "public",
+      recipient_id: null,
+    });
+    const list = w.projects(session.token);
+    assert.deepEqual(
+      list.map((p) => p.id),
+      [a.id, b.id],
+    );
+    assert.equal(list[0]!.last_message, "甲的最新消息");
+    assert.equal(list[1]!.last_message, null);
+    const renamed = call("update_project", {
+      project_id: a.id,
+      expected_revision: "1",
+      name: " 甲·改 ",
+      description: "新描述",
+    });
+    assert.equal(renamed.name, "甲·改");
+    assert.equal(renamed.revision, "2");
+    const before = store.db.prepare("SELECT total_changes() n").get()!.n;
+    assert.throws(
+      () =>
+        call("update_project", {
+          project_id: a.id,
+          expected_revision: "1",
+          name: "冲突",
+          description: "",
+        }),
+      /REVISION_CONFLICT/,
+    );
+    assert.equal(store.db.prepare("SELECT total_changes() n").get()!.n, before);
+    assert.throws(
+      () =>
+        call("update_project", {
+          project_id: a.id,
+          expected_revision: "2",
+          name: "  ",
+          description: "",
+        }),
+      /INVALID_REQUEST/,
+    );
+  } finally {
+    store.close();
+  }
+});
 test("owner creates persistent project, offline members, public/direct ordinary messages and task drafts", () => {
   const f = setup();
   try {

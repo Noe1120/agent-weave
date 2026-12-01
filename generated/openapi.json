@@ -6555,6 +6555,46 @@
         ],
         "additionalProperties": false
       },
+      "workspace_update_project": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "update_project"
+          },
+          "action_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_revision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 0
+          }
+        },
+        "required": [
+          "kind",
+          "action_id",
+          "project_id",
+          "expected_revision",
+          "name",
+          "description"
+        ],
+        "additionalProperties": false
+      },
       "workspace_create_project": {
         "type": "object",
         "properties": {
@@ -7011,6 +7051,9 @@
           },
           {
             "$ref": "#/components/schemas/workspace_restore_draft"
+          },
+          {
+            "$ref": "#/components/schemas/workspace_update_project"
           }
         ]
       },

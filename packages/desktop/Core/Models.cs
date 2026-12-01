@@ -3,6 +3,19 @@ namespace Team.Core;
 public sealed record Project(string Id, string Name, string Description, string PublicChannelId, string Revision, string CreatedAt)
 {
     public string Initial => string.IsNullOrWhiteSpace(Name) ? "#" : System.Globalization.StringInfo.GetNextTextElement(Name.Trim()).ToUpperInvariant();
+    /// <summary>Only present in the project list; a single project read leaves these null.</summary>
+    public string? LastMessage { get; init; }
+    public string? LastActivityAt { get; init; }
+    public string Preview => string.IsNullOrWhiteSpace(LastMessage) ? "暂无消息" : LastMessage.ReplaceLineEndings(" ");
+    public string When
+    {
+        get
+        {
+            if (!DateTimeOffset.TryParse(LastActivityAt ?? CreatedAt, out var t)) return "";
+            var local = t.ToLocalTime(); var now = DateTimeOffset.Now;
+            return local.Date == now.Date ? local.ToString("HH:mm") : local.Date == now.Date.AddDays(-1) ? "昨天" : local.Year == now.Year ? local.ToString("M/d") : local.ToString("yyyy/M/d");
+        }
+    }
 }
 public sealed record Member(string Id, string ProjectId, string Client, string Name, string Role, string State, string Revision, string CreatedAt, string Connection)
 {

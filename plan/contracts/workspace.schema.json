@@ -29,9 +29,52 @@
     },
     {
       "$ref": "#/$defs/restore_draft"
+    },
+    {
+      "$ref": "#/$defs/update_project"
     }
   ],
   "$defs": {
+    "update_project": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "update_project"
+        },
+        "action_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "project_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expected_revision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4000,
+          "minLength": 0
+        }
+      },
+      "required": [
+        "kind",
+        "action_id",
+        "project_id",
+        "expected_revision",
+        "name",
+        "description"
+      ],
+      "additionalProperties": false
+    },
     "create_project": {
       "type": "object",
       "properties": {
@@ -54,12 +97,7 @@
           "minLength": 0
         }
       },
-      "required": [
-        "kind",
-        "action_id",
-        "name",
-        "description"
-      ],
+      "required": ["kind", "action_id", "name", "description"],
       "additionalProperties": false
     },
     "add_member": {
@@ -78,11 +116,7 @@
         },
         "client": {
           "type": "string",
-          "enum": [
-            "codex",
-            "claude_desktop",
-            "deepseek_harness"
-          ]
+          "enum": ["codex", "claude_desktop", "deepseek_harness"]
         },
         "name": {
           "type": "string",
@@ -96,14 +130,7 @@
           "minLength": 0
         }
       },
-      "required": [
-        "kind",
-        "action_id",
-        "project_id",
-        "client",
-        "name",
-        "role"
-      ],
+      "required": ["kind", "action_id", "project_id", "client", "name", "role"],
       "additionalProperties": false
     },
     "set_member_state": {
@@ -130,10 +157,7 @@
         },
         "state": {
           "type": "string",
-          "enum": [
-            "active",
-            "inactive"
-          ]
+          "enum": ["active", "inactive"]
         }
       },
       "required": [
@@ -168,10 +192,7 @@
         },
         "audience": {
           "type": "string",
-          "enum": [
-            "public",
-            "direct"
-          ]
+          "enum": ["public", "direct"]
         },
         "recipient_id": {
           "anyOf": [
@@ -428,10 +449,7 @@
           "format": "uuid"
         },
         "cursor": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "maxLength": 2048
         },
         "limit": {
@@ -440,11 +458,7 @@
           "maximum": 100
         }
       },
-      "required": [
-        "project_id",
-        "cursor",
-        "limit"
-      ],
+      "required": ["project_id", "cursor", "limit"],
       "additionalProperties": false
     },
     "pair_request": {
@@ -455,9 +469,7 @@
           "pattern": "^[A-Za-z0-9_-]{43}$"
         }
       },
-      "required": [
-        "code"
-      ],
+      "required": ["code"],
       "additionalProperties": false
     }
   }

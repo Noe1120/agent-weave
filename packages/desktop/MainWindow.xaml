@@ -32,8 +32,14 @@
     <ListBox x:Name="ProjectList" ItemContainerStyle="{StaticResource ProjectItem}" AutomationProperties.Name="项目" AutomationProperties.AutomationId="ProjectList" SelectionChanged="ProjectChanged">
      <ListBox.ItemTemplate><DataTemplate>
       <DockPanel>
-       <Border Width="34" Height="34" CornerRadius="9" Background="{Binding Id,Converter={StaticResource TileBrush}}" BorderBrush="#FFFFFF" BorderThickness="1.5" Margin="0,0,11,0"><TextBlock Text="{Binding Initial}" Foreground="White" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-       <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+       <Border Width="38" Height="38" CornerRadius="10" Background="{Binding Id,Converter={StaticResource TileBrush}}" BorderBrush="#FFFFFF" BorderThickness="1.5" Margin="0,0,11,0" VerticalAlignment="Center"><TextBlock Text="{Binding Initial}" Foreground="White" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+       <StackPanel VerticalAlignment="Center">
+        <DockPanel>
+         <TextBlock DockPanel.Dock="Right" Text="{Binding When}" FontSize="11" Opacity="0.7" Margin="8,0,0,0" VerticalAlignment="Center"/>
+         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+        </DockPanel>
+        <TextBlock Text="{Binding Preview}" FontSize="12" Opacity="0.72" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+       </StackPanel>
       </DockPanel>
      </DataTemplate></ListBox.ItemTemplate>
     </ListBox>
@@ -42,7 +48,7 @@
 
   <!-- Workspace. -->
   <Grid Grid.Column="2" Background="#FCFCFD">
-   <Grid.RowDefinitions><RowDefinition Height="60"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+   <Grid.RowDefinitions><RowDefinition Height="60"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
    <Border BorderBrush="#ECECF0" BorderThickness="0,0,0,1">
     <Grid Margin="24,0,16,0">
      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -51,6 +57,7 @@
       <TextBlock x:Name="ProjectStats" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,1,0,0" Visibility="Collapsed" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" AutomationProperties.AutomationId="ProjectStats"/>
      </StackPanel>
      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+      <Button x:Name="EditProjectButton" Content="&#xE70F;" Style="{StaticResource IconButton}" Click="EditProjectClick" ToolTip="编辑项目" AutomationProperties.Name="编辑项目" AutomationProperties.AutomationId="EditProject"/>
       <Button x:Name="MembersButton" Content="成员" Margin="0,0,6,0" Click="MembersClick" AutomationProperties.AutomationId="Members"/>
       <Button x:Name="FindButton" Content="&#xE721;" Style="{StaticResource IconButton}" Click="FindClick" ToolTip="查找 (Ctrl+F)" AutomationProperties.Name="查找消息" AutomationProperties.AutomationId="Find"/>
       <Button x:Name="RefreshButton" Content="&#xE72C;" Style="{StaticResource IconButton}" Click="RefreshClick" ToolTip="刷新 (F5)" AutomationProperties.Name="刷新" AutomationProperties.AutomationId="Refresh"/>
@@ -63,7 +70,13 @@
      <TextBlock x:Name="ErrorText" Foreground="#92382D" VerticalAlignment="Center" AutomationProperties.LiveSetting="Assertive" AutomationProperties.AutomationId="Error"/>
     </DockPanel>
    </Border>
-   <Grid Grid.Row="2">
+   <Border x:Name="AttentionBar" Grid.Row="2" Visibility="Collapsed" Background="#F1F1FA" CornerRadius="6" Padding="12,6,6,6" Margin="24,12,24,0">
+    <DockPanel>
+     <Button x:Name="AttentionAction" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Padding="12,5" MinHeight="0" FontSize="13" Click="AttentionActionClick" AutomationProperties.AutomationId="AttentionAction"/>
+     <TextBlock x:Name="AttentionText" VerticalAlignment="Center" Margin="0,0,12,0" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="Attention"/>
+    </DockPanel>
+   </Border>
+   <Grid Grid.Row="3">
     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
      <TextBlock x:Name="EmptyProject" Foreground="{StaticResource Muted}" HorizontalAlignment="Center"/>
      <Button x:Name="FirstProject" Content="新建项目" Style="{StaticResource PrimaryButton}" Margin="0,14,0,0" HorizontalAlignment="Center" Visibility="Collapsed" Click="NewProjectClick" AutomationProperties.AutomationId="FirstProject"/>

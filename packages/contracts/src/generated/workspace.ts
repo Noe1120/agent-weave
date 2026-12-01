@@ -9,7 +9,8 @@ export type WorkspaceCommand =
   | UpdateDraft
   | ArchiveDraft
   | UpdateMember
-  | RestoreDraft;
+  | RestoreDraft
+  | UpdateProject;
 
 export interface CreateProject {
   kind: "create_project";
@@ -83,4 +84,12 @@ export interface RestoreDraft {
   project_id: string;
   task_id: string;
   expected_revision: string;
+}
+export interface UpdateProject {
+  kind: "update_project";
+  action_id: string;
+  project_id: string;
+  expected_revision: string;
+  name: string;
+  description: string;
 }
