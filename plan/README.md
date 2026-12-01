@@ -1,6 +1,8 @@
 # 群聊式 Agent 协作平台：实施设计包 v1.6
 
-当前：[W34–W36 主人单任务授权与恢复回执](W34-OWNER-TASK-AUTHORIZATION.md)和[W37 原生发布预检](W37-NATIVE-RELEASE-PREFLIGHT.md)。只在测试环境装配启动器；不变更实际安装、用户库、模型或 Windows 权限。
+当前：[W38 主人批准到任务读取的同一产品路径](W38-OWNER-CODEX-TASK-PATH.md)。合成宿主上从主人批准到桥读任务、退出回执走通；真实运行未做，本机 Codex 安装指纹已与 W33 不同。
+
+此前：[W34–W36 主人单任务授权与恢复回执](W34-OWNER-TASK-AUTHORIZATION.md)和[W37 原生发布预检](W37-NATIVE-RELEASE-PREFLIGHT.md)。只在测试环境装配启动器；不变更实际安装、用户库、模型或 Windows 权限。
 
 当前结果：[W33 新版 Codex 真实单任务只读验收](W33-CODEX-TRUSTED-READ-ONLY.md)通过。W31/W32 当时待验证的模型工具选择、撤权和退出已在同一次真实回合所在的会话中联合验证。仅此固定配置有效，不启用默认启动器。
 

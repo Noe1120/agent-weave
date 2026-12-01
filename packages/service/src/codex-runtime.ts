@@ -19,6 +19,7 @@ import {
   canonical,
   nextRevision,
   type Context,
+  type Grant,
   type Resource,
 } from "./domain.ts";
 import { fail } from "./errors.ts";
@@ -49,6 +50,16 @@ export interface CodexSyntheticAcceptance {
   expires_at: string;
   data_class: "synthetic_only";
   max_turns: 1;
+}
+/** Trusted provisioning for the one approved task read; never an HTTP surface. */
+export interface OwnerTaskReadRequest {
+  project_id: string;
+  runtime_id: string;
+  task_id: string;
+  connection_id: string;
+  expires_at: string;
+  control_grant: Grant;
+  observe: (connectionId: string) => ConnectionObservation | undefined;
 }
 export interface CodexRuntimeData {
   target: "codex";
@@ -114,6 +125,8 @@ interface Action {
 }
 interface Owned {
   decision?: ReturnType<OwnerTaskAuthorizations["claim"]>;
+  /** Set before the first provisioning attempt; a failed attempt is never repeated. */
+  readProvisioned?: boolean;
   runtimeId: string;
   projectId: string;
   grantId: string;
@@ -205,14 +218,21 @@ export class CodexRuntimeController {
   private readonly turnMs: number;
   private disposed = false;
   private readonly acceptance = new Map<string, CodexSyntheticAcceptance>();
+  private readonly taskRead?: (request: OwnerTaskReadRequest) => void;
   constructor(
     store: Store,
     launcher: CodexLauncher,
-    options: { now?: () => number; monitorMs?: number; turnMs?: number } = {},
+    options: {
+      now?: () => number;
+      monitorMs?: number;
+      turnMs?: number;
+      taskRead?: (request: OwnerTaskReadRequest) => void;
+    } = {},
   ) {
     this.store = store;
     this.launcher = launcher;
     this.now = options.now ?? Date.now;
+    if (options.taskRead) this.taskRead = options.taskRead;
     this.decisions = new OwnerTaskAuthorizations(
       new WorkspaceService(store, this.now),
     );
@@ -1117,7 +1137,49 @@ export class CodexRuntimeController {
   }
   approvedTurn(token: string, value: unknown) {
     const r = requestOf(value, "turn") as TurnRequest;
-    if (!this.owned.get(r.runtime_id)?.decision) fail("NOT_FOUND_OR_DENIED");
+    const entry = this.owned.get(r.runtime_id),
+      decision = entry?.decision;
+    if (!entry || !decision) fail("NOT_FOUND_OR_DENIED");
+    if (this.taskRead && !entry.readProvisioned) {
+      if (
+        r.project_id !== entry.projectId ||
+        r.task_id !== decision.task_id ||
+        !this.authorized(entry)
+      )
+        fail("NOT_FOUND_OR_DENIED");
+      // The read grant is bound to the consumed owner decision, before any turn.
+      entry.readProvisioned = true;
+      try {
+        const ctx = this.context(token, r.project_id, true);
+        if (ctx.grant.id !== entry.grantId) fail("NOT_FOUND_OR_DENIED");
+        const observe = this.connectionObserver(
+          token,
+          r.project_id,
+          r.runtime_id,
+          decision.connection_id,
+          {
+            connection_id: decision.connection_id,
+            task_id: decision.task_id,
+            configuration_fingerprint: this.launcher.fingerprint,
+            expires_at: decision.expires_at,
+            data_class: "synthetic_only",
+            max_turns: 1,
+          },
+        );
+        this.taskRead({
+          project_id: r.project_id,
+          runtime_id: r.runtime_id,
+          task_id: decision.task_id,
+          connection_id: decision.connection_id,
+          expires_at: decision.expires_at,
+          control_grant: structuredClone(ctx.grant),
+          observe,
+        });
+      } catch {
+        this.stop(entry, "CODEX_TASK_ACCESS");
+        throw new AdapterFault("CODEX_TASK_ACCESS");
+      }
+    }
     return this.turn(token, r);
   }
   async dispose() {

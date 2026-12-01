@@ -64,7 +64,12 @@ for await (const text of createInterface({ input: process.stdin })) {
         method: "tools/call",
         params: {
           name: "task_get",
-          arguments: { task_id: frame.params.input[0].text },
+          // The fixed instruction embeds the task id; tests may also send it bare.
+          arguments: {
+            task_id: frame.params.input[0].text.match(
+              /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/,
+            )?.[0],
+          },
         },
       },
       3000,
@@ -83,6 +88,16 @@ for await (const text of createInterface({ input: process.stdin })) {
           item: {
             type: "agentMessage",
             text: `${task.ref.id}: ${task.data.status}`,
+          },
+        },
+      },
+      {
+        method: "thread/tokenUsage/updated",
+        params: {
+          threadId,
+          turnId: id,
+          tokenUsage: {
+            total: { totalTokens: 64, inputTokens: 60, outputTokens: 4 },
           },
         },
       },
