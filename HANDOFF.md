@@ -1,99 +1,159 @@
 # Agent Weave 会话交接
 
-更新：2026-12-01（Asia/Seoul）。实现基线：main，f71db9e。**最新完成 W37；下一项是验证真实 Codex 能否从新的主人授权入口完成一次只读任务。** 正式签名不阻塞开发，现在不需要用户提供姓名、证件或密钥。
+更新：2026-12-01（Asia/Seoul）。实现基线：main，`7dc7a07`。上一份交接停在 `4630838`（W37）；本次会话新增 18 个提交，见 `git log --oneline 4630838..7dc7a07`。
 
-**Claude 首次接手：** 先读第 1–3 节了解边界；第 5 节是可执行的 PowerShell 起步命令、代码地图、授权模板和交付检查表。
+**一句话现状：** 主人在原生界面里为一个任务「准备 → 邀请连接 → 批准并执行一次」的完整产品路径已经接通，用合成宿主验证通过；同一条后端路径在固定的新 Codex 上真实跑通过一次（W38）。**还没有通过原生界面对真实 Codex 运行过**，这是下一步，需要用户单独授权。
+
+**接手先读：** 第 1 节边界、第 3 节下一步；第 5 节是可复制的命令和代码地图。用户要求用**中文**沟通，界面以**用户体验优先**、少文字。
 
 ## 1. 从哪里接手
 
-Agent Weave 是独立原生 Windows 多 Agent 协作工作台。保留 Codex、Claude Desktop、DeepSeek Harness 原客户端身份，不用浏览器壳、SDK 或通用模型 API 替代。后端先行，原生 WPF 界面最后设计。范围到管家之前；[管家方案](plan/11-coordinator-agent.md)已确认，不实施模型编排或自动派工。
+Agent Weave（界面名 Team）是独立原生 Windows 多 Agent 协作工作台。保留 Codex、Claude Desktop、DeepSeek Harness 原客户端身份，不用浏览器壳、SDK 或通用模型 API 替代。范围到管家之前；[管家方案](plan/11-coordinator-agent.md)已确认，不实施。
 
-- **交付工作区：D:\Users\1\Desktop\team**，分支 main。聊天默认 cwd 可能仍指向 C 盘旧 linked worktree。先在 D 盘运行 `git status --short --branch` 和 `git log -1 --oneline`；如有新提交，以新证据为准，不重置或覆盖。可向 Noe1120/agent-weave 普通推送，不 force。
-- **阅读顺序：** [持续工作规则](AGENTS.md) → [项目交接背景](plan/项目交接说明.md) → [设计索引](plan/README.md) → [近期进度](README.md)顶部及下列阶段记录。plan/ 是唯一设计维护目录；[Prompt.md](Prompt.md)是最初要求，[connect.md](connect.md)是接入教程。旧文档里“下一步做 W16”是历史记录。
+- **交付工作区：D:\Users\1\Desktop\team**，分支 main，可普通推送到 Noe1120/agent-weave，不 force。先跑 `git status --short --branch` 和 `git log -1 --oneline`；有新提交以新为准。
+- **阅读顺序：** [AGENTS.md](AGENTS.md) → [README](README.md)（已改为简洁概览）→ [plan/README.md](plan/README.md) → [W40 规格](plan/W40-CONNECTION-UI-SPEC.md)。逐阶段详细记录移到了 [docs/PROGRESS.md](docs/PROGRESS.md)。
+
+### 本次会话用户给出的长期指示
+
+- 用中文沟通；普通可逆开发直接推进，不要中途停下汇报，「你可以自行决定」。只有真实启动客户端、临时复用凭据、外发数据或计费时，才说明具体版本、路由、范围、软阈值和失败处理，取得这一次的新授权。
+- 界面：用户体验优先，去掉标语和说明文字，靠布局表达；保留表单标签、可访问名称和不可逆操作的后果提示。参考过一张聊天客户端截图（三栏）和本机安装的 Orca 的样式（中性灰白、颜色只表达状态）。
+- 上传 GitHub 时 README 保持简洁：目标、能用什么、验证了什么、正在做、还要做。
+- 用户已选 W40 的 **方案 1**：桌面服务可以按主人点击为一个任务准备受信执行环境（这改变了旧交接里「日常服务不默认注册真实启动器」的边界，已获用户同意）。
 
 ## 2. 现在可以依赖什么
 
 | 阶段 | 已交付及证据边界 |
 | --- | --- |
-| W03–W10 | 协议、本地工作区、WPF 开发包、受控文件操作、开发运行器、适配层、依赖与授权资料、本机离线备份恢复。[底座记录](plan/PRE-COORDINATOR-FOUNDATIONS.md)。不等于生产隔离或异机灾备。 |
-| W11–W14：原客户端 | DSH 真实初始化、独立空会话和关闭已验，没有真实模型任务；Claude Desktop 经 CC Switch **me 分组＋路由**完成一次真实合成任务读取。Codex 旧版本完成固定配置下的真实只读往返。不要要求 Claude 官方登录，也不要读取已有聊天。 |
-| W15–W19：连接后端 | 运行网关、主人邀请、兑换、单任务只读 grant、撤销、重新邀请及控制器状态观测。登记成功不代表在线，连接凭据不代表可读任务或启动客户端。 |
-| W20–W33：Codex 生命周期 | W20 严格退出验收曾失败；W30 旧安装指纹缺失，未自动换版。之后分别验证新指纹无模型启动、离线任务链，再做 [W33 真实验收](plan/W33-CODEX-TRUSTED-READ-ONLY.md)。官方 0.169.0-alpha.11.1、既有 CC Switch 路由、gpt-6.1-sol：一个回合、一次 task_get、原生回复匹配、同会话撤权并正常退出。18,158 tokens，金额未知。[脱敏报告](evidence/codex-relay-lifecycle/real-task-new-pin.json)。这不是新产品入口的证据，许可已消耗。 |
-| W34–W36：主人单任务授权 | [接口与复验](plan/W34-OWNER-TASK-AUTHORIZATION.md)。主人批准一个指定任务，绑定 runtime、连接、客户端配置指纹、路由、模型、软阈值和到期时间。批准不启动；控制器在同一事务中校验并消费许可，再启动所属实例。失败不恢复已消费许可，不自动重试。回执区分“许可已消费”和“已观察到退出”。**新入口只用自有测试进程验过**。本机备份恢复到新目录后旧许可失效。 |
-| W37：原生发布预检 | [发布预检](plan/W37-NATIVE-RELEASE-PREFLIGHT.md)：先核对整个包的路径清单，再检查大小和哈希；拒绝越界条目、硬链接和大小不符。旧包 989 文件通过完整性检查，但 Team.exe 仍为 NotSigned，没有重发或覆盖安装。 |
+| W03–W37 | 见旧版本交接（`git show 4630838:HANDOFF.md`）和 [docs/PROGRESS.md](docs/PROGRESS.md)。要点：W33 真实 Codex 验收（旧固定版本，许可已消耗）；W34–W36 主人单任务授权；W37 原生发布预检。 |
+| W38 主人路径接通 | 批准后首次 approved-turn 才签发一次只读任务 grant，交给服务内回环入口，桥只持入口令牌。**真实运行一次通过**：用户授权固定新 Codex（`codex.exe` SHA-256 `6c5bb28f…835a7e`，版本号读不出，标签 `unlabeled-1cb21d4ee104a51c`）、CC Switch `custom` 路由、`gpt-6.1-sol`；11/11 检查，19,064 tokens，金额未知，无重试，许可已消耗（`.runtime/w38/authorization-used.json`）。[记录](plan/W38-OWNER-CODEX-TASK-PATH.md) · [脱敏报告](evidence/codex-relay-lifecycle/owner-path-real-task.json) |
+| W39 DSH 单任务传输 | `runDshTask`：一个新会话挂平台只读桥、一次固定指令、只批准一次 `task_get`、先 cancel 再 close、不重试。只用合成 ACP 宿主验过；本机 DSH 与 W11/W12 固定值一致（`D:\deepseek`）。**未接入主人授权入口，未真实运行。** [记录](plan/W39-DSH-TASK-SESSION.md) |
+| W40 原生界面 | 见下一小节。[规格与实施记录](plan/W40-CONNECTION-UI-SPEC.md) |
 
-最近工程回归记录：**721/721**，零失败、零跳过；原生 14 项＋1 项 WPF 静态检查，P0 13 项通过。**正式产品验收：190 AT＋60 CA 全部 NOT_RUN。** 这是实现基线的历史结果，不是本次文档更新重新运行的测试，也不是项目完成百分比。
+### W40：原生界面现状
 
-## 3. 下一会话先做什么，怎样算完成
+- **布局：** 三栏（窄栏切换对话/任务；项目列表带彩色首字方块、最后一条消息和时间；右侧对话或任务）。中性灰白配色，橙色=需要主人处理，绿色=完成/已连接，蓝色=收件人。
+- **对话：** 右对齐气泡，定向消息白底描边并标「仅 某成员」；超过 30 分钟才显示一次时间；一串未投递消息末尾标「未投递」。Enter 保存，Shift+Enter 换行（输入法选字时 Enter 只上屏）。Ctrl+F 展开查找，Esc 收起。
+- **项目：** 新建、改名和改描述（后端新增 `update_project`，带版本检查）；缺成员或缺任务时标题下出现一行提示和一个直达按钮。
+- **成员窗口：** 每个成员显示真实连接登记状态（未邀请、已邀请待兑换、已登记未在线、已过期、已撤销、需重新邀请；「已登记」从不显示成在线）；底部列出本机已固定客户端及其哈希核对结果。
+- **任务：** 「进行中 / 已归档」切换；显示负责人和最近一次执行回执（已批准等待执行、已完成及用量、用量未记录、状态未知等）。
+- **执行（方案 1）：** 任务工具栏「执行…」打开执行窗口，三步都要主人点击：
+  1. **准备**：检查负责人是启用中的 Codex 成员、本机 Codex 已固定且一致；在服务自己的库里登记只覆盖该任务的控制身份；打开受信装配（回环读取入口）。**不启动客户端。**
+  2. **邀请连接**：用装配的配置指纹邀请并由平台为自有实例兑换；凭据不离开服务进程。
+  3. **批准并执行一次**：写入主人批准，受控启动并发一次固定只读回合。启动前先标记已用，失败不重试。按钮上方常驻费用与不重试提示。
+  「释放」关闭装配并撤销本次身份；服务关闭时先关客户端再关库。
 
-先离线准备，不要重跑 W33 的付费脚本或删除旧尝试标记。新入口沿用[主人授权](packages/service/src/owner-task-authorizations.ts)、[运行控制器](packages/service/src/codex-runtime.ts)、[受信启动器](packages/service/src/codex-relay-launcher.ts)及 [HTTP 走查](tests/runtime-walkthrough.mjs)，不增加绕过批准的启动路径。
+### 新增的服务接口（都需主人会话；写操作还要 Origin + CSRF）
 
-1. 在 D 盘用合成任务和测试库复现当前路径：`npm.cmd run build` 后执行 `node tests/runtime-walkthrough.mjs --owner-task`。核对“主人批准 → 受控启动 → 单次 approved-turn → 只读查询 → 退出回执 → 第二次执行被拒”。代码变更后运行 `npm.cmd run verify`。保持日常服务不默认注册真实启动器。
-2. 真实验收前只读核对当前安装版本、文件指纹及路由元数据，不能把 W33 的配置当作今天的安装事实。**这次交接不是运行许可**：真实启动、临时复用必要凭据、通过既有路由发送合成任务及计费，需要覆盖这些操作的新授权。明确仅一个实例、一个回合、token 软停止阈值、金额未知、失败不重试，不索取明文密钥。
-3. 只有在**同一次新入口运行**中证明以下各项才登记通过：准确消费一次批准，后端只读获准任务一次，原生回复匹配 ID 和状态，进度查询零写入且不产生新回合，第二次执行被拒，主人回执记录匹配实例的退出，临时凭据清除，原实例和源配置不变。未能观察到退出只能记 unknown；不能把旧 W33 证据与新夹具结果拼成通过。
+| 接口 | 作用 |
+| --- | --- |
+| `GET /v1/console/projects` | 新增 `last_message`、`last_activity_at`，按最近活动排序 |
+| `update_project` 命令 | 改名/描述，`expected_revision` 冲突零写入 |
+| `GET /v1/console/clients` | 读数据库同目录 `clients.json`，逐个核对安装哈希；只返回哈希前 8 位，零写入 |
+| `GET /v1/console/projects/{p}/task-authorizations` | 该项目全部批准及回执，倒序，零写入 |
+| `GET /v1/console/execution`，`POST …/execution/{prepare,invite,run,release}` | 方案 1 执行通道（[desktop-execution.ts](packages/service/src/desktop-execution.ts)） |
+
+`clients.json` 只允许身份信息：`target`、`client_version`、`installation_root`、`files[{path,sha256}]`，可选 `route`（仅回环）、`model`、`provider_id`。出现令牌、凭据路径、命令行等任何其他字段，整份文件被拒。
+
+### 测试基线（本次交接已实跑）
+
+- `npm run verify`：**740/740**，0 失败、0 跳过。原生：**18/18**。设计校验、P0 13 项通过。
+- 编译走查（第 5 节 A 的四条）全部通过，见下文输出摘要。
+- **正式产品验收：190 AT＋60 CA 全部 NOT_RUN。** 真实窗口点击验收未做（一次全屏截图曾带进用户浏览器内容，已删除；之后只用离屏渲染核对界面）。
+
+## 3. 下一会话先做什么
+
+### 首选：通过原生界面对真实 Codex 运行一次
+
+代码已就绪，缺两样只有用户能给的东西：
+
+1. **`clients.json`**：放在要用的数据库同目录。默认库在 `%LOCALAPPDATA%\Team\core.sqlite`（已存在，schema 4，用户在用）；也可以用新的测试库 `Team.exe --data <绝对路径>`。内容示例（值需当次只读核实，不要照抄）：
+
+   ~~~json
+   { "version": 1, "clients": [ {
+     "target": "codex",
+     "client_version": "unlabeled-1cb21d4ee104a51c",
+     "installation_root": "C:\\Users\\1\\AppData\\Local\\OpenAI\\Codex\\bin\\1cb21d4ee104a51c",
+     "files": [ { "path": "codex.exe", "sha256": "<当次 Get-FileHash 结果>" } ],
+     "route": "http://127.0.0.1:15721/v1",
+     "model": "gpt-6.1-sol",
+     "provider_id": "custom"
+   } ] }
+   ~~~
+
+2. **这一次运行的授权**：一个实例、一个回合、固定版本与路由、`gpt-6.1-sol`、软阈值 30,000 tokens、金额未知、失败不重试、不碰原实例和历史。授权前先只读核对：`codex.exe` 哈希、`%USERPROFILE%\.codex\config.toml` 中的 provider/model/base_url（不打印令牌）。二进制或路由若已变，报告差异，不替用户换配置。
+
+运行时由用户（或获窗口授权后的开发者）在界面上依次点：执行… → 准备 → 邀请连接 → 批准并执行一次。通过标准与 W38 相同：消费一次批准、桥只读任务一次、原生回复匹配、进度查询零写入、第二次执行被拒、回执记录正常退出、临时凭据清除、原实例和源配置不变。**不能把 W38 的脚本结果当成界面运行的结果。**
+
+注意：界面运行的报告目前只有界面回执（不含 W38 脚本那样的进程清单和凭据扫描）。若要同等证据，需要在运行前后另做只读核对，或给执行通道补一份脱敏报告输出。
+
+### 其次（都可直接开发，无需授权）
+
+- **DSH 接入主人授权入口**：把 W39 的 `runDshTask` 接成与 Codex 同形的受信装配和执行通道。DSH 的指纹只由固定安装决定，可从清单重算。真实运行需要先决定 DeepSeek API key 来源（用户环境未设 `DEEPSEEK_API_KEY`，不要读取 `C:\Users\1\.dsh\.credentials.yaml`）。
+- **执行通道的脱敏报告**：仿 `tests/owner-codex-task-live.mjs`，在 release 时写一份只含计数、布尔和摘要的报告。
+- **界面小项**：成员窗口里「邀请连接 / 撤销连接」按钮（目前邀请只在执行窗口内由平台自有实例完成）；任务回执点开看详情。
 
 ## 4. 其余工作与边界
 
-- 再补 DSH 真实模型任务、DSH/Claude 长期连接管理及已有桌面会话附着。新建独立 thread 不等于附着；断开附着不杀用户进程。
-- Windows 强制隔离部署、实测按用户要求暂缓。普通进程退出、Job 清空和临时 home 都不是系统隔离证明；不据此开放真实写入或私密执行。
-- 生产在线/离机灾备仍需独立存放位置、加密密钥保管和异机恢复演练。正式签名安装、升级仍需指定发布者、签名设施及迁移/回滚预演。源码 schema 4，旧 0.3.0 便携包 schema 2；勿用旧包打开升级库，不动用户实际数据库。
-- 最后做简洁的原生 UI 和真实窗口点击验收；L1–L3、AT/CA 逐项据实登记。遇错先复现、写回归、修根因。工程测试、合成流程、真实客户端和产品资格分别记录。日常进度继续更新根 README，本次按用户要求单独刷新交接。
+- Claude Desktop / DSH 长期连接管理、附着已有桌面会话（新建独立 thread 不等于附着；断开附着不杀用户进程）。
+- Windows 强制隔离暂缓；进程退出、Job 清空、临时 home 都不是隔离证明。
+- 正式签名安装与升级、离机灾备仍未做。源码 schema 4；**旧 0.3.0 包是 schema 2，不要用它打开已升级的库**（默认库已是 schema 4）。新包在 `artifacts/Team-0.3.1-ui-win-x64`，与源码一致（schema 4），不覆盖旧包。
+- 真实窗口点击验收：需要用户允许「只截取 Team 窗口、只在其中点击」。**不要再用全屏截图**——会带进用户其他窗口的内容。
+- 管家不构建；250 项产品验收逐项据实登记。
 
-## 5. 给下一位开发者 Claude：第一天的操作手册
+## 5. 给下一位开发者：第一天的操作手册
 
-这里的 **Claude 是接班开发者**，不是平台中等待被启动的 Claude Desktop 成员。接手代码不需要先登录、打开或重启任何原客户端，不需要知道用户的聊天记录。先证明自己能在正确的仓库复现离线基线，再改代码。
+### A. 环境与可复现的基线
 
-### A. 环境和可安全复现的第一条用户路径
-
-以下是这台 Windows 机器的 PowerShell 命令，只改变当前 shell 的 PATH。其他机器先查找同版本工具，不照搬盘符。仓库的 Node 范围是 24.14.0 至 25 之前；原生工程的 global.json 固定 .NET SDK 10.0.404。2026-12-01 本机核到 Node 24.14.0、Git 2.55.0.windows.5、.NET 10.0.404、Python 3.9.13。已有依赖可用，不要因为 npm 提示新版就更新全局工具。
+本机：Node 24.14.0（`D:/新建文件夹`）、Git 2.55.0、.NET SDK 10.0.404（仓库 `.tools/dotnet`，系统未装 .NET 10，必须用这个）、Python `D:/UAV/conda/python.exe`。
 
 ~~~powershell
 Set-Location -LiteralPath 'D:/Users/1/Desktop/team'
 $env:PATH = 'D:/新建文件夹;D:/PiData/apps/Git/cmd;' + $env:PATH
-git rev-parse --show-toplevel
-git status --short --branch
-git log -3 --oneline
-Get-Command node.exe,npm.cmd,git.exe | Select-Object Name,Source
 $env:TEAM_TEST_NODE = (Get-Command node.exe).Source
 $env:BROKER_GIT = (Get-Command git.exe).Source
+git status --short --branch; git log -1 --oneline
 npm.cmd run build
-if ($LASTEXITCODE) { throw '构建失败，不用已有 dist 继续验收' }
-node tests/runtime-walkthrough.mjs --owner-task
-if ($LASTEXITCODE) { throw '主人授权走查失败' }
-node tests/codex-relay-preflight.mjs
-if ($LASTEXITCODE) { throw '禁止启动预检失败' }
+node tests/runtime-walkthrough.mjs --owner-task      # 主人授权 HTTP 走查
+node tests/owner-codex-task-walkthrough.mjs          # W38 主人路径（relay 夹具）
+node tests/desktop-execution-walkthrough.mjs         # 方案 1 桌面执行通道
+node tests/codex-relay-preflight.mjs                 # 禁止启动预检
 ~~~
 
-**本次交接已实跑上面三项，而不是只检查文件存在。** 编译成功；第一条走查输出 `owner_single_task=true`、一个 Node 测试子进程、100 次进度查询、`read_mutations=0`、`native_clients_started=0`、`model_calls=0`。第二条输出 `compiled_launcher_preflight=PASS`、`client_processes_started=0`、`capability_copy_removed=true`。这里的 PASS 只说明测试路径和禁止启动预检可复现。上文 721/721 仍是上一轮全量结果。
+**本次交接已实跑上面四条**：`owner_single_task=true`、`read_mutations=0`、`native_clients_started=0`；W38 走查 `task_reads=1`、`exit_observed=true`；桌面执行 `launches_after_prepare=0`、`launches=1`、`task_reads=1`、`read_mutations=0`；预检 `compiled_launcher_preflight=PASS`、`client_processes_started=0`。
 
-### B. 最容易误接的地方：两条流程各缺哪一半
+全量与原生：`npm.cmd run verify`；`npm.cmd run test:native`；`npm.cmd run test:codex:owner:walkthrough`（单独命令：其中两个脚本测试各起完整服务，放进并行的 `npm test` 曾挤超时一个 runner 测试）。
 
-| 先看这里 | 已经证明什么 | 接班时不要怎样用 |
-| --- | --- | --- |
-| [W33 真实验收脚本](tests/codex-joint-live.mjs)和[该次结果](evidence/codex-relay-lifecycle/real-task-new-pin.json) | 历史固定版本经受信 relay 和真实模型读过一次任务；脚本用进程内 controller.start、manager.issue、controller.turn 编排 | 只读参考。它不是新的主人 HTTP 批准入口；不要清空旧 attempt 目录、替换旧 pin 或复用旧计费许可。 |
-| [W34–W36 编译后走查](tests/runtime-walkthrough.mjs) | 通过 HTTP 验了批准前拒绝、幂等启动、只读进度、一次 approved-turn、主人回执和重复执行被拒 | 即使夹具选择 official-source 权限分支，真正启动的也是仓库内 Node 协议夹具；不能据此声称模型选择了工具。 |
-| [受信启动器专项](tests/codex-relay-launcher.test.ts)、[连接任务授权专项](tests/connection-task-access.test.ts) | 分别覆盖所属 relay、单任务工具链、撤权，以及读凭据与任务/资源权限的绑定 | 不要把两份独立结果合并成一次端到端通过。 |
+### B. 代码地图（本次新增或改动的重点）
 
-**下一步的具体开发差距：**保留新走查的 HTTP 调用顺序，用受信装配接上真实启动器和受控的任务读取链。先用夹具证明这条组合路径，尤其是“工具确实从平台读到该 grant 内的任务”，再准备单次真实验收。不要给默认服务加一个只要传命令行、凭据路径或模型名就能启动的开关。
+| 文件 | 作用 |
+| --- | --- |
+| [desktop-execution.ts](packages/service/src/desktop-execution.ts) | 方案 1 执行通道：准备/邀请/执行/释放，一次只一个任务 |
+| [owner-codex-task.ts](packages/service/src/owner-codex-task.ts)、[owner-task-read.ts](packages/service/src/owner-task-read.ts)、[task-read-gate.ts](packages/service/src/task-read-gate.ts) | W38 受信装配、只读 grant 签发、回环读取入口 |
+| [pinned-clients.ts](packages/service/src/pinned-clients.ts) | `clients.json` 白名单解析与安装哈希核对 |
+| [dsh-task-session.ts](packages/service/src/dsh-task-session.ts) | W39 DSH 单任务会话传输 |
+| [desktop-entry.ts](packages/service/src/desktop-entry.ts) | 桌面服务入口：注册清单与执行通道，关闭时先关客户端 |
+| [ExecutionWindow.cs](packages/desktop/ExecutionWindow.cs)、[MainWindow](packages/desktop/MainWindow.xaml)、[MembersWindow](packages/desktop/MembersWindow.xaml) | 原生界面 |
+| [Models.cs](packages/desktop/Core/Models.cs) | 回执、连接状态、执行步骤的显示逻辑（原生测试覆盖） |
+| [tests/owner-codex-task-live.mjs](tests/owner-codex-task-live.mjs) | W38 单次真实验收脚本（已用过一次；同一输出目录拒绝复用） |
 
-### C. 按调用顺序定位代码，不要把凭据混用
+### C. 容易踩的坑
 
-1. **登记连接。** [工作区 HTTP](packages/service/src/workspace-http.ts)校验主人会话、Origin 和写请求的 CSRF；[连接登记](packages/service/src/connection-registry.ts)处理邀请/兑换。兑换后的连接凭据只代表该连接已登记，不是任务凭据。
-2. **批准。** `POST /v1/console/task-authorizations/approve` 写入一个明确决策；字段列表和撤销、查询路径见 [W34 接口表](plan/W34-OWNER-TASK-AUTHORIZATION.md)。只允许同一项目、已登记连接、指定任务和配置。有效期最长 5 分钟且不能晚于登记凭据到期，软阈值 1–30,000 tokens。同 runtime ID、同参数是重放；改参数是冲突。批准本身不应创建进程。
-3. **受控启动。** `POST /v1/runtimes/codex/start` 经[运行网关](packages/service/src/runtime-gateway.ts)到控制器；控制 grant、policy、run、任务及依赖 ACL 都要成立。许可在启动事务中消费，不能只在 HTTP 层拦一次。只给本次任务的桥配置暴露获准的读取能力。
-4. **签发只读任务凭据，然后派发。** [ConnectionTaskAccess](packages/service/src/connection-task-access.ts)与控制器当前观测绑定；这一步不是把主人 cookie 或控制 token 交给模型。`POST /v1/runtimes/codex/approved-turn` 只接受固定的 `synthetic_task_get/1` 指令和获准的任务 ID，不提供自由提示词入口。
-5. **查询与收尾。** 主人通过 `GET /v1/console/projects/{project}/task-authorizations/{runtime}` 查看持久回执。未启动时 execution 为 null；consumed 不代表成功，unknown 不代表停止，tokens 为 null 不等于零。查询不发 prompt、resume 或 cancel；由维护路径处理撤权、失效、软阈值和所属进程关闭。断开附着会话不能杀掉用户进程。
+- **Codex 指纹不能预先算。** relay 启动器指纹包含桥配置，桥配置里有每次装配随机生成的端口和入口令牌。邀请和批准必须用已打开装配报告的指纹（这正是方案 1 的原因）。不要在界面或清单里另算指纹，也不要让用户手填。
+- **界面预览只能离屏渲染。** 工具在 `D:\claude-home\outputs\cli-workspace\team-ui-preview`（未提交），用 `.tools/dotnet/dotnet.exe bin/Preview.dll <输出目录>` 运行，用示例数据渲染真实 XAML。它不是运行中的应用，不能当点击验收。
+- **写死数量的测试。** `tests/artifacts.test.ts` 断言 OpenAPI 路径数（现为 31）和命令种数（10）。新增接口或命令时要同步，并顺手断言新接口的鉴权。
+- **改 plan/contracts 后**要跑 `npm.cmd run generate` 和设计工具 `--refresh-combined --write-report --refresh-manifest`，否则设计校验报清单不符。
+- **README 有两份。** 根 README 是简洁概览；详细阶段记录在 `docs/PROGRESS.md`（相对链接已加 `../`）。`packages/desktop/README.md` 会作为《使用说明》打进包里。
+- **打包。** 本机 Node 目录没有 LICENSE，构建脚本会去 GitHub 下载。用 `D:/claude-home/temp/node-24.14.0-licensed/node.exe`（与原 node.exe 哈希相同，旁边放了从旧包复制的 LICENSE）：`powershell -NoProfile -File scripts/build-native.ps1 -Node <该路径> -Output artifacts/Team-0.3.1-ui-win-x64`。该临时目录可能被清理，必要时按同样方法重建。
 
-### D. 哪些事直接做，哪些事必须停在门前
+### D. 哪些事直接做，哪些必须停
 
-- **直接做：** 阅读、在 D 盘开发、临时库/合成数据回归、编译后的用户路径走查、更新根 README、扫描和普通推送。发现环境不同先核对；遇错保留第一次失败，定位失败发生在登记、批准、启动、原生回执、桥、撤权还是退出，不跳过断言。
-- **必须向用户确认的具体事项：** 新的真实客户端启动、凭据临时复用、通过指定路由外发合成任务、一次计费回合。产品内的主人授权和用户授权本轮开发者执行真实验收是两层门，两者缺一不可。若二进制、模型或路由已变，先报告差异，不降级、不替用户切换配置。
-- **可直接采用的询问格式：** “已通过离线组合验证。是否允许用本机已核对的 Codex 版本／指纹、现有 CC Switch 路由和指定模型，在全新临时 home 启动一个独立实例，仅发送一次合成 task_get？只临时复用必要凭据，软阈值为 ___ tokens、金额未知、provider 重试为 0；失败不另发回合，不碰原实例和历史，结束后验证退出与清理。” 填写当次核实值；这段文字本身不构成批准。
-- **故障处理：** 无凭据、配置不符或未授权时不尝试真实启动；到达启动或付费尝试后失败，保留阶段、错误码、计数、是否观察到退出及清理结果。不靠第二次付费运行补齐第一次缺失的证据，不泄露配置全文、token 或模型原文。
+- **直接做：** 读代码、在 D 盘开发、合成测试、编译走查、离屏渲染、更新 README 与 plan、扫描后普通推送、打新便携包到新目录。
+- **必须先取得用户的这一次授权：** 真实启动任何原客户端、临时复用凭据、通过路由外发、计费回合、截取或点击用户桌面窗口。用户授权和产品内的主人批准是两道门，缺一不可。
+- **不要：** 读原客户端历史或私有凭据文件；动用户已有实例；用旧 0.3.0 包打开默认库；覆盖旧包；force push。
 
-### E. 阶段收尾与交付格式
+### E. 交付格式
 
-- JS/TS 代码变更：`npm.cmd run verify`；影响原生宿主再跑 `npm.cmd run test:native`；已有旧包时另跑 `npm.cmd run test:native:package`。这些分别是服务回归、原生测试和包检查，不能冒充点击验收。
-- P0 与设计只读验证：`& 'D:/UAV/conda/python.exe' -X utf8 -B plan/tools/test_p0_readiness.py`、`& 'D:/UAV/conda/python.exe' -X utf8 -B plan/tools/verify_design.py`。需要改设计时先改 plan/ 源文档，再按设计工具生成合订和摘要；不要手改生成物让它“看起来绿”。
-- 用户路径和证据分栏记录：**本次配置／授权范围、实际发起次数、工具读取与错误、读操作写入数、主人回执与退出、凭据清理、保留的失败或未验证项、下一步**。计费金额没有可靠来源就写 UNKNOWN。可写布尔量、计数、摘要及合成任务状态，不提交临时 home、数据库、历史、凭据、依赖缓存或便携包。
-- Git：检查远端和工作树，只暂存本次文件，运行 `node scripts/scan-staged.mjs` 和 `git diff --cached --check`。普通推送后用 `git ls-remote origin refs/heads/main` 对照本地提交。若远端前进，不重置、不强推。按真实范围更新 [README](README.md)；不因单个任务通过而升级全部客户端资格或产品验收数字。
+- 代码变更后：`npm.cmd run verify`、原生改动再跑 `npm.cmd run test:native`、改动执行路径再跑 `npm.cmd run test:codex:owner:walkthrough`。
+- 暂存后跑 `node scripts/scan-staged.mjs` 与 `git diff --cached --check`；推送后 `git ls-remote origin refs/heads/main` 对照。
+- 提交信息结尾：`Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`。
+- 汇报用中文，先说结果；工程测试、合成走查、真实客户端证据、产品验收分开写；金额无可靠来源写 UNKNOWN。
