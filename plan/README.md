@@ -1,6 +1,8 @@
 # 群聊式 Agent 协作平台：实施设计包 v1.6
 
-当前：[W38 主人批准到任务读取的同一产品路径](W38-OWNER-CODEX-TASK-PATH.md)。合成路径和固定新二进制上的一次真实运行均通过（19,064 tokens，金额未知）。仅此固定配置有效，不启用默认启动器。
+当前：[W39 DSH 单任务会话传输](W39-DSH-TASK-SESSION.md)（合成，未运行真实 DSH）。
+
+此前：[W38 主人批准到任务读取的同一产品路径](W38-OWNER-CODEX-TASK-PATH.md)。合成路径和固定新二进制上的一次真实运行均通过（19,064 tokens，金额未知）。仅此固定配置有效，不启用默认启动器。
 
 此前：[W34–W36 主人单任务授权与恢复回执](W34-OWNER-TASK-AUTHORIZATION.md)和[W37 原生发布预检](W37-NATIVE-RELEASE-PREFLIGHT.md)。只在测试环境装配启动器；不变更实际安装、用户库、模型或 Windows 权限。
 
