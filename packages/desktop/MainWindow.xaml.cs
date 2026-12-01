@@ -228,7 +228,14 @@ public partial class MainWindow : Window
             await RefreshAfterSave(id);
         });
     }
-    void ComposerKey(object sender, KeyEventArgs e) { if (e.Key == Key.Enter && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { e.Handled = true; SaveMessageClick(sender, new()); } }
+    // Enter sends, Shift+Enter adds a line. While an IME is composing, the key arrives as
+    // ImeProcessed, so Enter only commits the candidate and never sends a half-typed message.
+    void ComposerKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) return;
+        e.Handled = true; SaveMessageClick(sender, new());
+    }
     async void SearchClick(object sender, RoutedEventArgs e)
     {
         if (busy || controller?.SelectedId is not { } id) return;
