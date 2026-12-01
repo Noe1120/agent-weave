@@ -41,7 +41,7 @@
     "test:claude:read:walkthrough": "npm run build && node --test tests/claude-read-walkthrough.test.mjs && node tests/claude-read-walkthrough.mjs",
     "test:codex": "node --test tests/codex*.test.ts",
     "test:codex:live": "node tests/codex-live-walkthrough.mjs",
-    "test:codex:owner:walkthrough": "npm run build && node tests/owner-codex-task-walkthrough.mjs && node tests/runtime-walkthrough.mjs --owner-task && node --test tests/owner-codex-task-live.test.mjs"
+    "test:codex:owner:walkthrough": "npm run build && node tests/owner-codex-task-walkthrough.mjs && node tests/runtime-walkthrough.mjs --owner-task && node tests/desktop-execution-walkthrough.mjs && node --test tests/owner-codex-task-live.test.mjs"
   },
   "dependencies": {
     "ajv": "8.20.0",

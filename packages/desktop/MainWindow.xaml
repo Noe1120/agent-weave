@@ -129,7 +129,7 @@
      <TabItem Header="任务" AutomationProperties.AutomationId="TasksTab">
       <DockPanel Margin="24,14,24,16">
        <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
-        <StackPanel Orientation="Horizontal"><Button Content="新建任务" Style="{StaticResource PrimaryButton}" Click="NewTaskClick" AutomationProperties.AutomationId="NewTask"/><Button x:Name="EditTaskButton" Content="编辑" IsEnabled="False" Click="EditTaskClick" AutomationProperties.AutomationId="EditTask"/><Button x:Name="ArchiveTask" Content="归档" IsEnabled="False" Click="ArchiveTaskClick" AutomationProperties.AutomationId="ArchiveTask"/></StackPanel>
+        <StackPanel Orientation="Horizontal"><Button Content="新建任务" Style="{StaticResource PrimaryButton}" Click="NewTaskClick" AutomationProperties.AutomationId="NewTask"/><Button x:Name="EditTaskButton" Content="编辑" IsEnabled="False" Click="EditTaskClick" AutomationProperties.AutomationId="EditTask"/><Button x:Name="ArchiveTask" Content="归档" IsEnabled="False" Click="ArchiveTaskClick" AutomationProperties.AutomationId="ArchiveTask"/><Button x:Name="ExecuteTask" Content="执行…" IsEnabled="False" Click="ExecuteTaskClick" ToolTip="为选中的任务准备并执行一次" AutomationProperties.AutomationId="ExecuteTask"/></StackPanel>
         <Border HorizontalAlignment="Right" VerticalAlignment="Center" Background="#F5F5F5" CornerRadius="10" Padding="3">
          <StackPanel Orientation="Horizontal">
           <RadioButton x:Name="ShowActive" Content="进行中" Style="{StaticResource Segment}" GroupName="TaskFilter" IsChecked="True" AutomationProperties.AutomationId="ShowActive"/>

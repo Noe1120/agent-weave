@@ -8,6 +8,8 @@ public interface IWorkspaceApi
 {
     Task<T> GetAsync<T>(string path);
     Task<T> CommandAsync<T>(JsonElement payload);
+    /// <summary>A console POST other than a workspace command; same session, origin and CSRF.</summary>
+    Task<T> PostAsync<T>(string path, JsonElement payload);
 }
 public sealed class ApiException(string code, int statusCode = 400) : Exception(code)
 {
@@ -44,6 +46,7 @@ public sealed class ApiClient : IWorkspaceApi, IDisposable
     }
     public Task<T> GetAsync<T>(string path) => SendAsync<T>(HttpMethod.Get, path, null);
     public Task<T> CommandAsync<T>(JsonElement payload) => SendAsync<T>(HttpMethod.Post, "commands", payload);
+    public Task<T> PostAsync<T>(string path, JsonElement payload) => SendAsync<T>(HttpMethod.Post, path, payload);
     public Task LogoutAsync() => SendAsync<JsonElement>(HttpMethod.Post, "logout", JsonSerializer.SerializeToElement(new { }));
     async Task<T> SendAsync<T>(HttpMethod method, string path, JsonElement? payload)
     {

@@ -205,6 +205,7 @@ public partial class MainWindow : Window
     {
         var task = TaskList.SelectedItem as Draft;
         ArchiveTask.IsEnabled = task is not null; EditTaskButton.IsEnabled = task is { State: "draft" };
+        ExecuteTask.IsEnabled = task is { State: "draft", AssigneeId: not null };
     }
     async void ProjectChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -331,6 +332,16 @@ public partial class MainWindow : Window
             var restore = task.State == "archived";
             var form = Form(restore ? "恢复任务" : "归档任务"); form.Note(task.Title); form.Confirm(restore ? "恢复" : "归档");
             if (form.Open(() => new { kind = task.State == "archived" ? "restore_draft" : "archive_draft", project_id = id, task_id = task.Id, expected_revision = task.Revision }) == true) await RefreshAfterSave(id);
+        });
+    }
+    async void ExecuteTaskClick(object sender, RoutedEventArgs e)
+    {
+        if (busy || controller?.Current is not { } data || TaskList.SelectedItem is not Draft task) return;
+        await Run(async () =>
+        {
+            var window = new ExecutionWindow(this, data.Project.Id, task, () => Api);
+            window.ShowDialog();
+            await RefreshAfterSave(data.Project.Id);
         });
     }
     async void MembersClick(object sender, RoutedEventArgs e)

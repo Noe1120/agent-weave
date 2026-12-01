@@ -133,6 +133,15 @@ export async function handleWorkspace(
       );
       return true;
     }
+    const executionOp =
+      /^\/v1\/console\/execution\/(prepare|invite|run|release)$/.exec(path);
+    if (executionOp) {
+      if (!w.execution) reject(404, "NOT_FOUND_OR_DENIED");
+      const c = typeof csrf === "string" ? csrf : "";
+      const op = executionOp[1] as "prepare" | "invite" | "run" | "release";
+      result(res, await w.execution[op](token, c, body));
+      return true;
+    }
     if (path === "/v1/console/logout") {
       if (
         !body ||
@@ -163,6 +172,11 @@ export async function handleWorkspace(
     reject(400, "INVALID_REQUEST");
   const token = ownerToken(req);
   w.auth.authorize(token);
+  if (path === "/v1/console/execution") {
+    if (!w.execution) reject(404, "NOT_FOUND_OR_DENIED");
+    result(res, w.execution.view(token));
+    return true;
+  }
   if (path === "/v1/console/clients") {
     result(res, await pinnedClients(w.clientsFile));
     return true;

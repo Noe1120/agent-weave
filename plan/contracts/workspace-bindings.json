@@ -46,6 +46,35 @@
       "auth": "ownerSession"
     },
     {
+      "path": "/v1/console/execution",
+      "method": "get",
+      "auth": "ownerSession"
+    },
+    {
+      "path": "/v1/console/execution/prepare",
+      "method": "post",
+      "auth": "ownerSession",
+      "request": "workspace_execution_prepare"
+    },
+    {
+      "path": "/v1/console/execution/invite",
+      "method": "post",
+      "auth": "ownerSession",
+      "request": "workspace_execution_ref"
+    },
+    {
+      "path": "/v1/console/execution/run",
+      "method": "post",
+      "auth": "ownerSession",
+      "request": "workspace_execution_run"
+    },
+    {
+      "path": "/v1/console/execution/release",
+      "method": "post",
+      "auth": "ownerSession",
+      "request": "workspace_execution_ref"
+    },
+    {
       "path": "/v1/console/clients",
       "method": "get",
       "auth": "ownerSession"

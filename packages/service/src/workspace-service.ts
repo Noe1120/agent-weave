@@ -53,6 +53,8 @@ export class WorkspaceService {
   readonly now: () => number;
   /** Owner-maintained pinned installs; set only by the trusted desktop entry. */
   clientsFile?: string;
+  /** Owner-initiated execution; registered only by the trusted desktop entry. */
+  execution?: import("./desktop-execution.ts").DesktopExecution;
   constructor(store: Store, now: () => number = Date.now) {
     this.store = store;
     this.now = now;

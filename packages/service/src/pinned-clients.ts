@@ -17,6 +17,8 @@ interface PinnedClient {
   files: PinnedFile[];
   route: string | null;
   model: string | null;
+  /** Name of the provider block in the client's own config; an identifier, never a path. */
+  provider_id: string | null;
 }
 const hex = /^[a-f0-9]{64}$/;
 const label = /^[A-Za-z0-9_.:-]{1,128}$/;
@@ -53,7 +55,7 @@ export function parsePinnedClients(text: string): PinnedClient[] {
     const c = record(
       value,
       ["target", "client_version", "installation_root", "files"],
-      ["route", "model"],
+      ["route", "model", "provider_id"],
     );
     if (
       !targets.includes(c.target as PinnedClient["target"]) ||
@@ -70,7 +72,10 @@ export function parsePinnedClients(text: string): PinnedClient[] {
           !loopback.test(c.route) ||
           Number(c.route.split(":")[2]!.split("/")[0]) > 65535)) ||
       (c.model !== undefined &&
-        (typeof c.model !== "string" || !label.test(c.model)))
+        (typeof c.model !== "string" || !label.test(c.model))) ||
+      (c.provider_id !== undefined &&
+        (typeof c.provider_id !== "string" ||
+          !/^[A-Za-z0-9_.-]{1,32}$/.test(c.provider_id)))
     )
       invalid();
     seen.add(c.target as string);
@@ -95,9 +100,11 @@ export function parsePinnedClients(text: string): PinnedClient[] {
       files,
       route: (c.route as string | undefined) ?? null,
       model: (c.model as string | undefined) ?? null,
+      provider_id: (c.provider_id as string | undefined) ?? null,
     };
   });
 }
+export type { PinnedClient };
 // Hashing a large client binary is slow; reuse a result while size and mtime hold.
 const cache = new Map<string, string>();
 async function digest(path: string) {
@@ -135,8 +142,8 @@ async function check(c: PinnedClient): Promise<PinState> {
   }
   return state;
 }
-/** Read-only owner view: never launches, never reads a credential. */
-export async function pinnedClients(file: string | undefined) {
+/** Trusted in-process read: each pin with its current install check. */
+export async function loadPinned(file: string | undefined) {
   if (!file) return [];
   let text: string;
   try {
@@ -145,19 +152,26 @@ export async function pinnedClients(file: string | undefined) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     return invalid();
   }
-  const checkedAt = new Date().toISOString();
   return Promise.all(
     parsePinnedClients(text).map(async (c) => ({
-      target: c.target,
-      client_version: c.client_version,
-      route: c.route,
-      model: c.model,
-      files: c.files.map((f) => ({
-        path: f.path,
-        sha256_prefix: f.sha256.slice(0, 8),
-      })),
+      client: c,
       state: await check(c),
-      checked_at: checkedAt,
     })),
   );
+}
+/** Read-only owner view: never launches, never reads a credential. */
+export async function pinnedClients(file: string | undefined) {
+  const checkedAt = new Date().toISOString();
+  return (await loadPinned(file)).map(({ client: c, state }) => ({
+    target: c.target,
+    client_version: c.client_version,
+    route: c.route,
+    model: c.model,
+    files: c.files.map((f) => ({
+      path: f.path,
+      sha256_prefix: f.sha256.slice(0, 8),
+    })),
+    state,
+    checked_at: checkedAt,
+  }));
 }

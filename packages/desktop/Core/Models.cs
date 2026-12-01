@@ -67,6 +67,22 @@ public sealed record TaskAuthorization(string RuntimeId, string TaskId, string C
     };
     static string Usage(AuthorizationExecution e) => e.Tokens is { } t ? $" · {t:N0} tokens" : " · 用量未记录";
 }
+public sealed record ExecutionReads(bool Activated, int Reads, int Denied);
+/// <summary>The one prepared execution, if any. Carries ids and a fingerprint, never a token.</summary>
+public sealed record ExecutionView(string State, string? ProjectId, string? TaskId, string? MemberId, string? RuntimeId, string? ConfigurationFingerprint, string? Route, string? Model, string? ConnectionId, ExecutionReads? Reads, TaskAuthorization? Receipt)
+{
+    public bool Idle => State == "idle";
+    public bool Prepared => State == "prepared";
+    public bool Started => State == "started";
+    public string Step => (State, ConnectionId, Receipt) switch
+    {
+        ("idle", _, _) => "",
+        ("prepared", null, _) => "已准备，下一步：邀请连接",
+        ("prepared", _, _) => "已连接，下一步：批准并执行",
+        ("started", _, { } r) => r.Line,
+        _ => "执行中"
+    };
+}
 public sealed record PinnedFile(string Path, string Sha256Prefix);
 /// <summary>An owner-pinned install as the service checked it just now; never a credential.</summary>
 public sealed record PinnedClient(string Target, string ClientVersion, string? Route, string? Model, PinnedFile[] Files, string State, string CheckedAt)

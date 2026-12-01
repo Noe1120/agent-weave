@@ -7,6 +7,7 @@ import { Store } from "./store.ts";
 import { CoreService } from "./service.ts";
 import { WorkspaceService } from "./workspace-service.ts";
 import { createServer } from "./http.ts";
+import { DesktopExecution } from "./desktop-execution.ts";
 const runtime = process.versions.node.split(".").map(Number);
 if (runtime[0] !== 24 || runtime[1]! < 14)
   throw new Error("Requires Node 24.14+ within Node 24");
@@ -15,6 +16,7 @@ if (!process.env.CORE_DB)
 const input = createInterface({ input: process.stdin });
 let store: Store | undefined;
 let server: Server | undefined;
+let execution: DesktopExecution | undefined;
 let started = false;
 let stopping = false;
 const deadline = setTimeout(shutdown, 15000);
@@ -28,10 +30,19 @@ function shutdown() {
     store?.close();
     store = undefined;
   };
-  if (server) {
-    server.closeAllConnections();
-    server.close(close);
-  } else close();
+  // An owned client is closed and its exit awaited before the database goes away.
+  const finish = () => {
+    if (server) {
+      server.closeAllConnections();
+      server.close(close);
+    } else close();
+  };
+  if (execution)
+    void execution
+      .dispose()
+      .catch(() => {})
+      .finally(finish);
+  else finish();
 }
 function startupFailure(error: unknown) {
   const detail = error as Error & { code?: string };
@@ -56,6 +67,11 @@ input.on("line", (line) => {
     store = new Store(filename);
     const workspace = new WorkspaceService(store);
     workspace.clientsFile = join(dirname(filename), "clients.json");
+    execution = new DesktopExecution(workspace, {
+      root: join(dirname(filename), "execution"),
+      clientsFile: workspace.clientsFile,
+    });
+    workspace.execution = execution;
     const pairing = workspace.auth.newPairing();
     server = createServer(new CoreService(store), workspace);
     server.on("error", startupFailure);

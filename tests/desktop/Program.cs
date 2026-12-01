@@ -99,6 +99,19 @@ Test("task authorization receipt binds and never reads missing usage as zero", (
     Check(list[3].Line == "状态未知" && list[3].NeedsOwner, "Unknown needs owner");
     return Task.CompletedTask;
 });
+Test("execution view steps go prepare, invite, run and never skip a step", () =>
+{
+    ExecutionView V(string json) => JsonSerializer.Deserialize<ExecutionView>(json, ApiClient.Json)!;
+    var idle = V("""{"state":"idle"}""");
+    Check(idle.Idle && idle.Step == "", "Idle");
+    var prepared = V("""{"state":"prepared","project_id":"p","task_id":"t","member_id":"m","runtime_id":"r","configuration_fingerprint":"abcdef0123456789","route":"x","model":"m","connection_id":null,"reads":{"activated":false,"reads":0,"denied":0},"receipt":null}""");
+    Check(prepared.Prepared && prepared.Step == "已准备，下一步：邀请连接", "Needs invite");
+    var connected = prepared with { ConnectionId = "c" };
+    Check(connected.Step == "已连接，下一步：批准并执行", "Needs run");
+    var started = V("""{"state":"started","project_id":"p","task_id":"t","runtime_id":"r","connection_id":"c","receipt":{"runtime_id":"r","task_id":"t","connection_id":"c","model":"m","soft_tokens":1,"expires_at":"x","state":"consumed","execution":{"state":"closed","turn_state":"completed","tokens":64,"exit_observed":true,"fault":null}}}""");
+    Check(started.Started && started.Step == "已完成 · 64 tokens", "Receipt step");
+    return Task.CompletedTask;
+});
 Test("data path is explicit absolute and stable, instance key ignores case", async () =>
 {
     Check(DataLocation.Resolve([]).EndsWith(Path.Combine("Team", "core.sqlite")), "Default DB is not per-user");
@@ -243,6 +256,8 @@ sealed class FakeApi : IWorkspaceApi
     public int Commands; public string LastPayload = "";
     public async Task<T> GetAsync<T>(string path) => (T)await Query(path, typeof(T));
     public async Task<T> CommandAsync<T>(JsonElement payload) { Commands++; LastPayload = payload.GetRawText(); return (await Command(payload, typeof(T))).Deserialize<T>(ApiClient.Json)!; }
+    public Func<string, JsonElement, Task<JsonElement>> Post { get; set; } = (_, _) => throw new NotImplementedException();
+    public async Task<T> PostAsync<T>(string path, JsonElement payload) => (await Post(path, payload)).Deserialize<T>(ApiClient.Json)!;
 }
 
 

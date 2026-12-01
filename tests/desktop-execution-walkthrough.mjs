@@ -1,0 +1,208 @@
+// Compiled desktop execution path with the repository's relay host, never a vendor client:
+// owner creates project/member/task over HTTP -> prepare (no launch) -> invite ->
+// approve-and-run once -> bridge reads the task -> receipt -> second run refused -> release.
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempWorkspace } from "./temp.ts";
+import { fixtureRelayLauncher } from "./owner-codex-task-support.mjs";
+import { Store } from "../dist/packages/service/src/store.js";
+import { CoreService } from "../dist/packages/service/src/service.js";
+import { WorkspaceService } from "../dist/packages/service/src/workspace-service.js";
+import { createServer } from "../dist/packages/service/src/http.js";
+import { listenLoopback } from "../dist/packages/service/src/loopback-listener.js";
+import { DesktopExecution } from "../dist/packages/service/src/desktop-execution.js";
+
+const temp = tempWorkspace();
+const store = new Store(join(temp.directory, "core.sqlite"));
+const w = new WorkspaceService(store);
+const install = join(temp.directory, "codex");
+mkdirSync(install);
+writeFileSync(join(install, "codex.exe"), "synthetic pinned binary");
+w.clientsFile = join(temp.directory, "clients.json");
+const pin = (sha) =>
+  writeFileSync(
+    w.clientsFile,
+    JSON.stringify({
+      version: 1,
+      clients: [
+        {
+          target: "codex",
+          client_version: "fixture-1",
+          installation_root: install,
+          files: [{ path: "codex.exe", sha256: sha }],
+          route: "http://127.0.0.1:15721/v1",
+          model: "offline-fixture",
+        },
+      ],
+    }),
+  );
+const good = createHash("sha256")
+  .update("synthetic pinned binary")
+  .digest("hex");
+let launcherFacts;
+const execution = new DesktopExecution(w, {
+  root: join(temp.directory, "execution"),
+  clientsFile: w.clientsFile,
+  launcher: (bridge, dataRoot) => {
+    const built = fixtureRelayLauncher(bridge, {
+      clientData: dataRoot,
+      route: "http://127.0.0.1:15721/v1",
+      model: "offline-fixture",
+    });
+    launcherFacts = built.facts;
+    return built.launcher;
+  },
+});
+w.execution = execution;
+const server = createServer(new CoreService(store), w);
+const report = { qualification: "COMPILED_SYNTHETIC_DESKTOP_EXECUTION" };
+try {
+  await listenLoopback(server);
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const pair = await fetch(origin + "/v1/console/pair", {
+    method: "POST",
+    headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ code: w.auth.newPairing().code }),
+  });
+  const cookie = pair.headers.get("set-cookie").split(";")[0];
+  const csrf = (await pair.json()).data.csrf;
+  const call = async (path, body) => {
+    const r = await fetch(origin + "/v1/console/" + path, {
+      method: body ? "POST" : "GET",
+      headers: {
+        cookie,
+        ...(body
+          ? { origin, "content-type": "application/json", "x-csrf-token": csrf }
+          : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: r.status, body: await r.json() };
+  };
+  const cmd = async (kind, extra) =>
+    (await call("commands", { kind, action_id: randomUUID(), ...extra })).body
+      .data;
+  const project = await cmd("create_project", {
+    name: "执行演练",
+    description: "",
+  });
+  const member = await cmd("add_member", {
+    project_id: project.id,
+    client: "codex",
+    name: "Codex",
+    role: "开发",
+  });
+  const unassigned = await cmd("create_draft", {
+    project_id: project.id,
+    title: "未分配",
+    description: "",
+    acceptance: "",
+    assignee_id: null,
+  });
+  const task = await cmd("create_draft", {
+    project_id: project.id,
+    title: "读取一次任务",
+    description: "合成",
+    acceptance: "",
+    assignee_id: member.id,
+  });
+  assert.equal((await call("execution")).body.data.state, "idle");
+  const prepare = (task_id) =>
+    call("execution/prepare", { project_id: project.id, task_id });
+  assert.equal(
+    (await prepare(unassigned.id)).body.code,
+    "TASK_NEEDS_ACTIVE_ASSIGNEE",
+  );
+  assert.equal((await prepare(task.id)).body.code, "CLIENT_NOT_PINNED");
+  pin("0".repeat(64));
+  assert.equal((await prepare(task.id)).body.code, "CLIENT_PIN_MISMATCH");
+  pin(good);
+  const prepared = await prepare(task.id);
+  assert.equal(prepared.status, 200, JSON.stringify(prepared.body));
+  const view = prepared.body.data;
+  assert.equal(view.state, "prepared");
+  assert.match(view.configuration_fingerprint, /^[a-f0-9]{64}$/);
+  assert.equal(view.route, "http://127.0.0.1:15721/v1");
+  assert.equal(launcherFacts.launches, 0);
+  report.launches_after_prepare = launcherFacts.launches;
+  assert.equal(
+    (await prepare(task.id)).body.code,
+    "EXECUTION_ALREADY_PREPARED",
+  );
+  const runtime = view.runtime_id;
+  const run = () =>
+    call("execution/run", { runtime_id: runtime, soft_tokens: 1000 });
+  assert.equal((await run()).body.code, "CONNECTION_REQUIRED");
+  assert.equal(launcherFacts.launches, 0);
+  const invited = await call("execution/invite", { runtime_id: runtime });
+  assert.equal(invited.status, 200, JSON.stringify(invited.body));
+  assert.ok(invited.body.data.connection_id);
+  assert.ok(!JSON.stringify(invited.body).includes('token":'));
+  const connections = (await call(`projects/${project.id}/connections`)).body
+    .data;
+  assert.equal(connections[0].state, "registered");
+  const before = store.db.prepare("SELECT total_changes() n").get().n;
+  for (let i = 0; i < 50; i++)
+    assert.equal((await call("execution")).status, 200);
+  report.read_mutations =
+    store.db.prepare("SELECT total_changes() n").get().n - before;
+  assert.equal(report.read_mutations, 0);
+  const ran = await run();
+  assert.equal(ran.status, 200, JSON.stringify(ran.body));
+  const deadline = Date.now() + 20000;
+  let current = ran.body.data;
+  while (current.receipt.execution?.state !== "closed") {
+    assert.ok(
+      Date.now() < deadline,
+      "receipt deadline: " + JSON.stringify(current.receipt),
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    current = (await call("execution")).body.data;
+  }
+  report.receipt = {
+    state: current.receipt.state,
+    turn_state: current.receipt.execution.turn_state,
+    exit_observed: current.receipt.execution.exit_observed,
+    tokens: current.receipt.execution.tokens,
+  };
+  assert.deepEqual(report.receipt, {
+    state: "consumed",
+    turn_state: "completed",
+    exit_observed: true,
+    tokens: 64,
+  });
+  report.task_reads = current.reads.reads;
+  assert.equal(report.task_reads, 1);
+  report.launches = launcherFacts.launches;
+  assert.equal(launcherFacts.launches, 1);
+  assert.equal((await run()).body.code, "EXECUTION_ALREADY_STARTED");
+  const listed = (await call(`projects/${project.id}/task-authorizations`)).body
+    .data;
+  assert.equal(listed[0].task_id, task.id);
+  assert.equal(listed[0].execution.turn_state, "completed");
+  assert.equal(
+    (await call("execution/release", { runtime_id: runtime })).body.data.state,
+    "idle",
+  );
+  assert.equal((await call("execution")).body.data.state, "idle");
+  assert.equal(launcherFacts.launches, 1);
+  assert.equal(existsSync(launcherFacts.home_config), false);
+  report.home_config_removed = true;
+  const bridgeRoot = join(temp.directory, "execution", runtime, "bridge");
+  assert.ok(
+    readdirSync(bridgeRoot).every(
+      (n) => !existsSync(join(bridgeRoot, n, "bridge.json")),
+    ),
+  );
+  report.native_clients_started = 0;
+  report.model_calls = 0;
+  console.log(JSON.stringify(report, null, 2));
+} finally {
+  server.closeAllConnections();
+  await new Promise((r) => server.close(r));
+  await execution.dispose();
+  store.close();
+  temp.dispose();
+}
