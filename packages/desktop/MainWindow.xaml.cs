@@ -55,7 +55,7 @@ public partial class MainWindow : Window
     void SetStatus(string text, bool connected)
     {
         StatusText.Text = connected ? "" : text; StatusDot.ToolTip = text; AutomationProperties.SetName(StatusDot, text);
-        StatusDot.Fill = connected ? new SolidColorBrush(Color.FromRgb(52, 168, 83)) : new SolidColorBrush(Color.FromRgb(185, 185, 191));
+        StatusDot.Fill = connected ? new SolidColorBrush(Color.FromRgb(22, 163, 74)) : new SolidColorBrush(Color.FromRgb(161, 161, 161));
     }
     void ShowEmpty(string text, bool offerProject = false)
     {

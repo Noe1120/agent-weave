@@ -7,7 +7,7 @@ namespace Team;
 /// <summary>A stable, muted tile color per project so the list is scannable without labels.</summary>
 public sealed class ProjectTile : IValueConverter
 {
-    static readonly Brush[] Palette = new[] { "#5B5BA6", "#3F8F7A", "#B8733D", "#8A5BA6", "#3A7CC0", "#A6545B", "#5E7D3A" }
+    static readonly Brush[] Palette = new[] { "#4F46E5", "#0F766E", "#C2410C", "#7C3AED", "#2563EB", "#BE123C", "#4D7C0F" }
         .Select(c => (Brush)new BrushConverter().ConvertFromString(c)!).ToArray();
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
