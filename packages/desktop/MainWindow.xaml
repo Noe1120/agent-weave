@@ -10,10 +10,10 @@
     </Grid>
     <DockPanel DockPanel.Dock="Bottom" Margin="2,8,0,0">
      <Button Content="&#xE946;" Style="{StaticResource IconButton}" Click="AboutClick" ToolTip="关于 Team" AutomationProperties.Name="关于" AutomationProperties.AutomationId="About"/>
+     <Button x:Name="Reconnect" DockPanel.Dock="Right" Content="重新连接" Padding="8,4" MinHeight="0" FontSize="12" Foreground="#5B5BA6" Visibility="Collapsed" Click="ReconnectClick" AutomationProperties.AutomationId="Reconnect"/>
      <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="#B9B9BF" Margin="10,0,8,0" VerticalAlignment="Center" ToolTip="正在连接…"/>
      <TextBlock x:Name="StatusText" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="Status"/>
     </DockPanel>
-    <Button x:Name="Reconnect" DockPanel.Dock="Bottom" Content="重新连接" Visibility="Collapsed" HorizontalAlignment="Stretch" Margin="0,8,0,0" Click="ReconnectClick" AutomationProperties.AutomationId="Reconnect"/>
     <ListBox x:Name="ProjectList" AutomationProperties.Name="项目" AutomationProperties.AutomationId="ProjectList" SelectionChanged="ProjectChanged" DisplayMemberPath="Name"/>
    </DockPanel>
   </Border>
@@ -32,7 +32,7 @@
    <Grid Grid.Row="2">
     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
      <TextBlock x:Name="EmptyProject" Foreground="{StaticResource Muted}" HorizontalAlignment="Center"/>
-     <Button x:Name="FirstProject" Content="新建项目" Style="{StaticResource PrimaryButton}" Visibility="Collapsed" Click="NewProjectClick" AutomationProperties.AutomationId="FirstProject"/>
+     <Button x:Name="FirstProject" Content="新建项目" Style="{StaticResource PrimaryButton}" Margin="0,14,0,0" HorizontalAlignment="Center" Visibility="Collapsed" Click="NewProjectClick" AutomationProperties.AutomationId="FirstProject"/>
     </StackPanel>
     <TabControl x:Name="ContentTabs" Visibility="Collapsed" BorderThickness="0" Background="White" AutomationProperties.AutomationId="WorkspaceTabs">
      <TabItem Header="对话" AutomationProperties.AutomationId="ConversationTab">
@@ -41,7 +41,7 @@
         <DockPanel>
          <Button DockPanel.Dock="Left" Content="&#xE721;" Style="{StaticResource IconButton}" Click="SearchClick" ToolTip="查找 (Ctrl+F)" AutomationProperties.Name="查找" AutomationProperties.AutomationId="Search"/>
          <Button x:Name="ClearSearch" DockPanel.Dock="Right" Content="&#xE711;" Style="{StaticResource IconButton}" Visibility="Collapsed" Click="ClearSearchClick" ToolTip="清除查找" AutomationProperties.Name="清除查找" AutomationProperties.AutomationId="ClearSearch"/>
-         <TextBox x:Name="SearchInput" MaxLength="200" KeyDown="SearchKey" BorderThickness="0" Padding="2,8" VerticalAlignment="Center" AutomationProperties.Name="搜索消息" AutomationProperties.AutomationId="SearchInput"/>
+         <TextBox x:Name="SearchInput" Tag="查找消息" MaxLength="200" KeyDown="SearchKey" BorderThickness="0" Padding="2,8" VerticalAlignment="Center" AutomationProperties.Name="搜索消息" AutomationProperties.AutomationId="SearchInput"/>
         </DockPanel>
        </Border>
        <Grid Grid.Row="1">
@@ -59,7 +59,7 @@
        </Grid>
        <Border Grid.Row="2" BorderBrush="#DCDCDF" BorderThickness="1" CornerRadius="8" Margin="0,12,0,0" Padding="10">
         <Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-         <TextBox x:Name="MessageInput" AutomationProperties.Name="消息内容" AutomationProperties.AutomationId="MessageInput" MinHeight="64" MaxHeight="180" BorderThickness="0" Padding="4" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" MaxLength="8000" TextChanged="ComposerChanged" KeyDown="ComposerKey"/>
+         <TextBox x:Name="MessageInput" Tag="写消息" AutomationProperties.Name="消息内容" AutomationProperties.AutomationId="MessageInput" MinHeight="64" MaxHeight="180" BorderThickness="0" Padding="4" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" MaxLength="8000" TextChanged="ComposerChanged" KeyDown="ComposerKey"/>
          <Grid Grid.Row="1" Margin="0,8,0,0"><ComboBox x:Name="Recipient" MinWidth="160" HorizontalAlignment="Left" DisplayMemberPath="Label" SelectedValuePath="Id" SelectionChanged="RecipientChanged" AutomationProperties.Name="收件人" AutomationProperties.AutomationId="Recipient"/><Button x:Name="SaveMessage" Content="保存" HorizontalAlignment="Right" Style="{StaticResource PrimaryButton}" Click="SaveMessageClick" ToolTip="Ctrl+Enter" AutomationProperties.Name="保存消息" AutomationProperties.AutomationId="SaveMessage"/></Grid>
         </Grid>
        </Border>

@@ -9,7 +9,7 @@ public sealed record Member(string Id, string ProjectId, string Client, string N
 }
 public sealed record Message(string Id, string ProjectId, string ChannelId, string Body, string Audience, string? RecipientId, string CreatedAt, string? RecipientName, string DeliveryState)
 {
-    public string Heading => Audience == "direct" ? "仅自己与 " + RecipientName : "自己 · 群聊";
+    public string Heading => Audience == "direct" ? "仅 " + RecipientName : "所有人";
     public string Time => DateTimeOffset.TryParse(CreatedAt, out var t) ? t.ToLocalTime().ToString("MM/dd HH:mm") : "";
 }
 public sealed record Draft(string Id, string ProjectId, string Title, string Description, string Acceptance, string? AssigneeId, string State, string Revision, string CreatedAt, string UpdatedAt)
