@@ -5,6 +5,7 @@ import type { WorkspaceService } from "./workspace-service.ts";
 import { reject } from "./workspace-auth.ts";
 import { readJson, sendJson } from "./http-transport.ts";
 import { ConnectionRegistry } from "./connection-registry.ts";
+import { pinnedClients } from "./pinned-clients.ts";
 const assets: Record<string, [string, string]> = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
@@ -162,6 +163,10 @@ export async function handleWorkspace(
     reject(400, "INVALID_REQUEST");
   const token = ownerToken(req);
   w.auth.authorize(token);
+  if (path === "/v1/console/clients") {
+    result(res, await pinnedClients(w.clientsFile));
+    return true;
+  }
   const connections =
     /^\/v1\/console\/projects\/([0-9a-f-]{36})\/connections$/i.exec(path);
   if (connections) {

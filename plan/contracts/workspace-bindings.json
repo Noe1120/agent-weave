@@ -41,6 +41,11 @@
       "query": "q"
     },
     {
+      "path": "/v1/console/clients",
+      "method": "get",
+      "auth": "ownerSession"
+    },
+    {
       "path": "/v1/console/commands",
       "method": "post",
       "auth": "ownerSession",

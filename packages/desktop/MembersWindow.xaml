@@ -5,6 +5,23 @@
    <Button Content="&#xE72C;" Style="{StaticResource IconButton}" HorizontalAlignment="Right" Click="RefreshClick" ToolTip="刷新" AutomationProperties.Name="刷新" AutomationProperties.AutomationId="RefreshMembers"/>
   </Grid>
   <TextBlock x:Name="Feedback" DockPanel.Dock="Bottom" Foreground="#92382D" Margin="0,12,0,0" AutomationProperties.LiveSetting="Assertive" AutomationProperties.AutomationId="MemberError"/>
+  <Border x:Name="ClientSection" DockPanel.Dock="Bottom" Visibility="Collapsed" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,12,0,0">
+   <StackPanel>
+    <TextBlock Text="本机客户端" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" Margin="0,0,0,6"/>
+    <TextBlock x:Name="ClientError" FontSize="12" Foreground="#92382D" AutomationProperties.AutomationId="ClientError">
+     <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style>
+    </TextBlock>
+    <ItemsControl x:Name="ClientList" AutomationProperties.Name="本机客户端" AutomationProperties.AutomationId="ClientList"><ItemsControl.ItemTemplate><DataTemplate>
+     <DockPanel Margin="0,3">
+      <Ellipse DockPanel.Dock="Left" Width="7" Height="7" Margin="0,0,10,0" VerticalAlignment="Center">
+       <Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="{StaticResource Attention}"/><Style.Triggers><DataTrigger Binding="{Binding Ready}" Value="True"><Setter Property="Fill" Value="#16A34A"/></DataTrigger></Style.Triggers></Style></Ellipse.Style>
+      </Ellipse>
+      <TextBlock DockPanel.Dock="Right" Text="{Binding StateLine}" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+      <TextBlock VerticalAlignment="Center"><Run Text="{Binding Name,Mode=OneWay}" FontWeight="SemiBold"/><Run Text="  "/><Run Text="{Binding Detail,Mode=OneWay}" Foreground="{StaticResource Muted}" FontSize="12"/></TextBlock>
+     </DockPanel>
+    </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+   </StackPanel>
+  </Border>
   <Grid><TextBlock x:Name="Empty" Text="暂无成员" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
    <ListBox x:Name="MemberList" AutomationProperties.Name="成员列表" AutomationProperties.AutomationId="MemberList" MouseDoubleClick="DoubleClick" SelectionChanged="SelectionChanged"><ListBox.ItemTemplate><DataTemplate>
     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

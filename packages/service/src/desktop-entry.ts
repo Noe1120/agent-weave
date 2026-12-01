@@ -1,6 +1,6 @@
 // Private, pipe-owned desktop entry. No browser launch, public shutdown route or token file.
 import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { Server } from "node:http";
 import { Store } from "./store.ts";
@@ -55,6 +55,7 @@ input.on("line", (line) => {
     mkdirSync(dirname(filename), { recursive: true });
     store = new Store(filename);
     const workspace = new WorkspaceService(store);
+    workspace.clientsFile = join(dirname(filename), "clients.json");
     const pairing = workspace.auth.newPairing();
     server = createServer(new CoreService(store), workspace);
     server.on("error", startupFailure);

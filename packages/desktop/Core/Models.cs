@@ -41,6 +41,22 @@ public sealed record SearchPage(Message[] Items, bool Truncated);
 public sealed record Progress(int RegisteredMembers, int ConnectedMembers, int DraftTasks, int ArchivedTasks, bool ExecutionEnabled, int ModelCalls, string ObservedAt);
 public sealed record ProjectSnapshot(Project Project, Member[] Members, Draft[] Tasks, MessagePage Messages, Progress Progress);
 public sealed record Choice(string? Id, string Label) { public override string ToString() => Label; }
+public sealed record PinnedFile(string Path, string Sha256Prefix);
+/// <summary>An owner-pinned install as the service checked it just now; never a credential.</summary>
+public sealed record PinnedClient(string Target, string ClientVersion, string? Route, string? Model, PinnedFile[] Files, string State, string CheckedAt)
+{
+    public string Name => Target switch { "codex" => "Codex", "claude_desktop" => "Claude Desktop", "deepseek_harness" => "DeepSeek Harness", _ => Target };
+    public string StateLine => State switch
+    {
+        "pinned_match" => "已固定，与本机一致",
+        "changed" => "本机程序已变，需重新固定",
+        "missing" => "本机找不到已固定的程序",
+        "unsafe_path" => "路径不安全，已拒绝",
+        _ => "状态未知"
+    };
+    public bool Ready => State == "pinned_match";
+    public string Detail => ClientVersion + (Model is null ? "" : " · " + Model);
+}
 /// <summary>Owner view of one connection registration. Never carries a credential.</summary>
 public sealed record Connection(string ConnectionId, string ProjectId, string MemberId, string Target, string Revision, string State, string Reason, string? ReplacesConnectionId, string? ReplacedByConnectionId, string ConfigurationFingerprint, string CreatedAt, string ExpiresAt, string InvitationExpiresAt, string RuntimeState, string Qualification);
 public static class ConnectionStatus

@@ -51,6 +51,8 @@ export class WorkspaceService {
   readonly store: Store;
   readonly auth: OwnerAuth;
   readonly now: () => number;
+  /** Owner-maintained pinned installs; set only by the trusted desktop entry. */
+  clientsFile?: string;
   constructor(store: Store, now: () => number = Date.now) {
     this.store = store;
     this.now = now;

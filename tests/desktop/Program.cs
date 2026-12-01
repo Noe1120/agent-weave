@@ -79,6 +79,15 @@ Test("member connection line never presents a registration as online", () =>
     Check(ConnectionStatus.For(M("a", "inactive"), [C("a", "registered", "REGISTERED_NOT_CONNECTED", "1")]) == "已停用", "Inactive member");
     return Task.CompletedTask;
 });
+Test("pinned client payload binds from the service shape and only a match is ready", () =>
+{
+    var json = """[{"target":"codex","client_version":"1.0","route":"http://127.0.0.1:15721/v1","model":"m","files":[{"path":"codex.exe","sha256_prefix":"6c5bb28f"}],"state":"pinned_match","checked_at":"2026-12-01T00:00:00Z"},{"target":"deepseek_harness","client_version":"0.2.1","route":null,"model":null,"files":[{"path":"a","sha256_prefix":"fd7d298f"}],"state":"changed","checked_at":"2026-12-01T00:00:00Z"}]""";
+    var list = JsonSerializer.Deserialize<PinnedClient[]>(json, ApiClient.Json)!;
+    Check(list.Length == 2 && list[0].Name == "Codex" && list[0].Files[0].Sha256Prefix == "6c5bb28f", "Binding");
+    Check(list[0].Ready && list[0].StateLine == "已固定，与本机一致" && list[0].Detail == "1.0 · m", "Match line");
+    Check(!list[1].Ready && list[1].StateLine == "本机程序已变，需重新固定" && list[1].Detail == "0.2.1", "Changed line");
+    return Task.CompletedTask;
+});
 Test("data path is explicit absolute and stable, instance key ignores case", async () =>
 {
     Check(DataLocation.Resolve([]).EndsWith(Path.Combine("Team", "core.sqlite")), "Default DB is not per-user");

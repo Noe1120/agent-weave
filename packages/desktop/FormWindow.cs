@@ -56,6 +56,7 @@ public sealed class FormWindow : Window
         AutomationProperties.SetName(control, label); AutomationProperties.SetAutomationId(control, id); fields.Children.Add(control); return control;
     }
     public void Note(string text) => fields.Children.Add(new TextBlock() { Text = text, Margin = new Thickness(0, 10, 0, 0), FontWeight = FontWeights.SemiBold });
+    public void Detail(string text) => fields.Children.Add(new TextBlock() { Text = text, Margin = new Thickness(0, 4, 0, 0), FontSize = 12, Foreground = (Brush)FindResource("Muted") });
     /// <summary>A consequence line for actions that cut off access; kept visible, never a tooltip.</summary>
     public void Warning(string text) => fields.Children.Add(new TextBlock() { Text = text, Margin = new Thickness(0, 8, 0, 0), Foreground = new SolidColorBrush(Color.FromRgb(146, 56, 45)) });
     /// <summary>The primary button names the action instead of a generic "save".</summary>
