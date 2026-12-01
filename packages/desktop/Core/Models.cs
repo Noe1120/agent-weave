@@ -17,6 +17,8 @@ public sealed record Message(string Id, string ProjectId, string ChannelId, stri
 }
 public sealed record Draft(string Id, string ProjectId, string Title, string Description, string Acceptance, string? AssigneeId, string State, string Revision, string CreatedAt, string UpdatedAt)
 {
+    /// <summary>Display only, filled from the project's members; never sent to the service.</summary>
+    public string? AssigneeName { get; init; }
     public string Status => State == "archived" ? "已归档" : "草稿";
 }
 public sealed record MessagePage(Message[] Items, [property: System.Text.Json.Serialization.JsonPropertyName("before")] string? NextBefore);

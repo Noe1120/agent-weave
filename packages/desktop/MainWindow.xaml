@@ -14,8 +14,6 @@
     <StackPanel>
      <RadioButton x:Name="RailConversation" Content="&#xE8BD;" Style="{StaticResource RailItem}" GroupName="Rail" IsChecked="True" Checked="RailChecked" ToolTip="对话" AutomationProperties.Name="对话" AutomationProperties.AutomationId="RailConversation"/>
      <RadioButton x:Name="RailTasks" Content="&#xE9D5;" Style="{StaticResource RailItem}" GroupName="Rail" Checked="RailChecked" ToolTip="任务" AutomationProperties.Name="任务" AutomationProperties.AutomationId="RailTasks"/>
-     <Button x:Name="MembersButton" Content="&#xE716;" Style="{StaticResource RailButton}" Click="MembersClick" ToolTip="成员" AutomationProperties.Name="成员" AutomationProperties.AutomationId="Members"/>
-     <Button x:Name="ProgressButton" Content="&#xE9D2;" Style="{StaticResource RailButton}" Click="ProgressClick" ToolTip="进度" AutomationProperties.Name="进度" AutomationProperties.AutomationId="Progress"/>
     </StackPanel>
    </DockPanel>
   </Border>
@@ -48,14 +46,23 @@
    <Border BorderBrush="#ECECF0" BorderThickness="0,0,0,1">
     <Grid Margin="24,0,16,0">
      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-     <TextBlock x:Name="ProjectTitle" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-     <StackPanel Grid.Column="1" Orientation="Horizontal">
+     <StackPanel VerticalAlignment="Center">
+      <TextBlock x:Name="ProjectTitle" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+      <TextBlock x:Name="ProjectStats" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,1,0,0" Visibility="Collapsed" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" AutomationProperties.AutomationId="ProjectStats"/>
+     </StackPanel>
+     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+      <Button x:Name="MembersButton" Content="成员" Margin="0,0,6,0" Click="MembersClick" AutomationProperties.AutomationId="Members"/>
       <Button x:Name="FindButton" Content="&#xE721;" Style="{StaticResource IconButton}" Click="FindClick" ToolTip="查找 (Ctrl+F)" AutomationProperties.Name="查找消息" AutomationProperties.AutomationId="Find"/>
       <Button x:Name="RefreshButton" Content="&#xE72C;" Style="{StaticResource IconButton}" Click="RefreshClick" ToolTip="刷新 (F5)" AutomationProperties.Name="刷新" AutomationProperties.AutomationId="Refresh"/>
      </StackPanel>
     </Grid>
    </Border>
-   <Border x:Name="ErrorPanel" Grid.Row="1" Visibility="Collapsed" Background="#FFF1EE" CornerRadius="6" Padding="12" Margin="24,12,24,0"><TextBlock x:Name="ErrorText" Foreground="#92382D" AutomationProperties.LiveSetting="Assertive" AutomationProperties.AutomationId="Error"/></Border>
+   <Border x:Name="ErrorPanel" Grid.Row="1" Visibility="Collapsed" Background="#FFF1EE" CornerRadius="6" Padding="12,8,6,8" Margin="24,12,24,0">
+    <DockPanel>
+     <Button DockPanel.Dock="Right" Content="&#xE711;" Style="{StaticResource IconButton}" Width="28" Height="28" FontSize="11" Foreground="#92382D" VerticalAlignment="Top" Margin="8,0,0,0" Click="DismissErrorClick" ToolTip="关闭" AutomationProperties.Name="关闭提示" AutomationProperties.AutomationId="DismissError"/>
+     <TextBlock x:Name="ErrorText" Foreground="#92382D" VerticalAlignment="Center" AutomationProperties.LiveSetting="Assertive" AutomationProperties.AutomationId="Error"/>
+    </DockPanel>
+   </Border>
    <Grid Grid.Row="2">
     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
      <TextBlock x:Name="EmptyProject" Foreground="{StaticResource Muted}" HorizontalAlignment="Center"/>
@@ -88,6 +95,9 @@
               <Border.Style><Style TargetType="Border"><Setter Property="Background" Value="#E6E6F4"/><Style.Triggers><DataTrigger Binding="{Binding IsDirect}" Value="True"><Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="#C9C9E6"/><Setter Property="BorderThickness" Value="1"/></DataTrigger></Style.Triggers></Style></Border.Style>
               <TextBox Text="{Binding Body,Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False" BorderThickness="0" Background="Transparent" Padding="0" TextWrapping="Wrap" AcceptsReturn="True"/>
              </Border>
+             <TextBlock Text="未投递" FontSize="11" Foreground="#A3A3AA" HorizontalAlignment="Right" Margin="0,3,4,0" ToolTip="已保存在本机，还没有发给任何 Agent">
+              <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding ShowDelivery}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+             </TextBlock>
             </StackPanel>
            </StackPanel>
           </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
@@ -97,7 +107,7 @@
        <Border Grid.Row="2" BorderBrush="#ECECF0" BorderThickness="0,1,0,0" Background="White">
         <Grid Margin="20,10,16,12"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
          <TextBox x:Name="MessageInput" Tag="写消息" AutomationProperties.Name="消息内容" AutomationProperties.AutomationId="MessageInput" MinHeight="72" MaxHeight="180" BorderThickness="0" Padding="4" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" MaxLength="8000" TextChanged="ComposerChanged" KeyDown="ComposerKey"/>
-         <Grid Grid.Row="1" Margin="0,6,0,0"><ComboBox x:Name="Recipient" MinWidth="150" HorizontalAlignment="Left" DisplayMemberPath="Label" SelectedValuePath="Id" SelectionChanged="RecipientChanged" AutomationProperties.Name="收件人" AutomationProperties.AutomationId="Recipient"/><Button x:Name="SaveMessage" Content="保存" HorizontalAlignment="Right" Style="{StaticResource PrimaryButton}" Click="SaveMessageClick" ToolTip="Ctrl+Enter" AutomationProperties.Name="保存消息" AutomationProperties.AutomationId="SaveMessage"/></Grid>
+         <Grid Grid.Row="1" Margin="0,6,0,0"><StackPanel Orientation="Horizontal" HorizontalAlignment="Left"><TextBlock Text="发给" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="4,0,10,0"/><ComboBox x:Name="Recipient" MinWidth="150" DisplayMemberPath="Label" SelectedValuePath="Id" SelectionChanged="RecipientChanged" AutomationProperties.Name="收件人" AutomationProperties.AutomationId="Recipient"/></StackPanel><Button x:Name="SaveMessage" Content="保存" HorizontalAlignment="Right" Style="{StaticResource PrimaryButton}" Click="SaveMessageClick" ToolTip="Ctrl+Enter" AutomationProperties.Name="保存消息" AutomationProperties.AutomationId="SaveMessage"/></Grid>
         </Grid>
        </Border>
       </Grid>
@@ -106,10 +116,15 @@
       <DockPanel Margin="24,14,24,16">
        <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
         <StackPanel Orientation="Horizontal"><Button Content="新建任务" Style="{StaticResource PrimaryButton}" Click="NewTaskClick" AutomationProperties.AutomationId="NewTask"/><Button x:Name="EditTaskButton" Content="编辑" IsEnabled="False" Click="EditTaskClick" AutomationProperties.AutomationId="EditTask"/><Button x:Name="ArchiveTask" Content="归档" IsEnabled="False" Click="ArchiveTaskClick" AutomationProperties.AutomationId="ArchiveTask"/></StackPanel>
-        <CheckBox x:Name="ShowArchived" Content="已归档" HorizontalAlignment="Right" VerticalAlignment="Center" Checked="ArchiveFilterChanged" Unchecked="ArchiveFilterChanged" AutomationProperties.Name="显示已归档任务" AutomationProperties.AutomationId="ShowArchived"/>
+        <Border HorizontalAlignment="Right" VerticalAlignment="Center" Background="#EEEEF3" CornerRadius="8" Padding="3">
+         <StackPanel Orientation="Horizontal">
+          <RadioButton x:Name="ShowActive" Content="进行中" Style="{StaticResource Segment}" GroupName="TaskFilter" IsChecked="True" AutomationProperties.AutomationId="ShowActive"/>
+          <RadioButton x:Name="ShowArchived" Content="已归档" Style="{StaticResource Segment}" GroupName="TaskFilter" Checked="ArchiveFilterChanged" Unchecked="ArchiveFilterChanged" AutomationProperties.AutomationId="ShowArchived"/>
+         </StackPanel>
+        </Border>
        </Grid>
        <Grid><TextBlock x:Name="EmptyTasks" Text="暂无任务" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        <ListBox x:Name="TaskList" SelectionChanged="TaskSelectionChanged" MouseDoubleClick="TaskDoubleClick" KeyDown="TaskKey" AutomationProperties.Name="任务" AutomationProperties.AutomationId="TaskList"><ListBox.ItemTemplate><DataTemplate><StackPanel><TextBlock Text="{Binding Title}" FontWeight="SemiBold"/><TextBlock Text="{Binding Description}" Foreground="{StaticResource Muted}" MaxHeight="40" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/></StackPanel></DataTemplate></ListBox.ItemTemplate></ListBox>
+        <ListBox x:Name="TaskList" SelectionChanged="TaskSelectionChanged" MouseDoubleClick="TaskDoubleClick" KeyDown="TaskKey" AutomationProperties.Name="任务" AutomationProperties.AutomationId="TaskList"><ListBox.ItemTemplate><DataTemplate><DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding AssigneeName}" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="16,0,4,0" TextWrapping="NoWrap"/><StackPanel><TextBlock Text="{Binding Title}" FontWeight="SemiBold"/><TextBlock Text="{Binding Description}" Foreground="{StaticResource Muted}" MaxHeight="40" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/></StackPanel></DockPanel></DataTemplate></ListBox.ItemTemplate></ListBox>
        </Grid>
       </DockPanel>
      </TabItem>

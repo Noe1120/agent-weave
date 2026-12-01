@@ -25,4 +25,7 @@ public sealed record MessageRow(Message Message, string? Divider)
     public string Time => Message.Time;
     public bool IsDirect => Message.Audience == "direct";
     public string Audience => "仅 " + Message.RecipientName;
+    /// <summary>Stored locally but not handed to any agent yet.</summary>
+    public bool Undelivered => Message.DeliveryState == "stored_not_dispatched";
+    public bool ShowDelivery { get; init; }
 }

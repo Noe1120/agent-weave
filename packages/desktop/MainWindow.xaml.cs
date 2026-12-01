@@ -36,7 +36,7 @@ public partial class MainWindow : Window
         var open = !value && host?.IsRunning == true && controller?.Current is not null;
         ContentTabs.IsEnabled = RailConversation.IsEnabled = RailTasks.IsEnabled = open;
         RefreshButton.IsEnabled = !value && host?.IsRunning == true && wantedProject is not null;
-        MembersButton.IsEnabled = ProgressButton.IsEnabled = FindButton.IsEnabled = open;
+        MembersButton.IsEnabled = FindButton.IsEnabled = open;
         Reconnect.IsEnabled = !value;
     }
     async Task Run(Func<Task> work)
@@ -64,6 +64,8 @@ public partial class MainWindow : Window
     }
     void ShowError(string text) { ErrorText.Text = text; ErrorPanel.Visibility = Visibility.Visible; }
     void ClearError() { ErrorText.Text = ""; ErrorPanel.Visibility = Visibility.Collapsed; }
+    void DismissErrorClick(object sender, RoutedEventArgs e) => ClearError();
+    static string Stats(Progress p) => $"{p.RegisteredMembers} 名成员 · {p.ConnectedMembers} 已连接 · {p.DraftTasks} 个任务";
     async Task ConnectAsync()
     {
         RememberInput(); SetStatus("正在连接…", false); ShowEmpty("正在连接…");
@@ -87,7 +89,7 @@ public partial class MainWindow : Window
         var list = await Api.GetAsync<Project[]>("projects");
         rendering = true; ProjectList.ItemsSource = list; ProjectList.SelectedItem = list.FirstOrDefault(p => p.Id == selected) ?? list.FirstOrDefault(); rendering = false;
         if (ProjectList.SelectedItem is Project p) { wantedProject = p.Id; await LoadProject(p.Id); ProjectList.ScrollIntoView(p); }
-        else { ProjectTitle.Text = ""; Title = "Team"; ShowEmpty("还没有项目", true); }
+        else { ProjectTitle.Text = ""; ProjectStats.Visibility = Visibility.Collapsed; Title = "Team"; ShowEmpty("还没有项目", true); }
     }
     void RememberInput()
     {
@@ -107,6 +109,7 @@ public partial class MainWindow : Window
     {
         var data = Current; rendering = true;
         ProjectTitle.Text = data.Project.Name; Title = data.Project.Name + " — Team";
+        ProjectStats.Text = Stats(data.Progress); ProjectStats.Visibility = Visibility.Visible;
         ProjectTitle.ToolTip = string.IsNullOrWhiteSpace(data.Project.Description) ? null : data.Project.Description;
         System.Windows.Automation.AutomationProperties.SetHelpText(ProjectTitle, data.Project.Description);
         EmptyProject.Visibility = FirstProject.Visibility = Visibility.Collapsed; ContentTabs.Visibility = Visibility.Visible;
@@ -128,6 +131,9 @@ public partial class MainWindow : Window
             var gap = at is { } now && (last is null || now - last.Value > TimeSpan.FromMinutes(30));
             rows[i] = new(list[i], gap ? Divider(at!.Value) : null); if (at is not null) last = at;
         }
+        // The undelivered tag is shown once, under the last of a run of undelivered messages.
+        for (var i = 0; i < rows.Length; i++)
+            rows[i] = rows[i] with { ShowDelivery = rows[i].Undelivered && (i == rows.Length - 1 || !rows[i + 1].Undelivered) };
         return rows;
     }
     static string Divider(DateTimeOffset at) => at.Date == DateTimeOffset.Now.Date ? at.ToString("HH:mm") : at.Year == DateTimeOffset.Now.Year ? at.ToString("M月d日 HH:mm") : at.ToString("yyyy年M月d日 HH:mm");
@@ -141,7 +147,9 @@ public partial class MainWindow : Window
     {
         if (controller?.Current is not { } data) return;
         var selected = (TaskList.SelectedItem as Draft)?.Id;
-        var tasks = data.Tasks.Where(x => x.State == (ShowArchived.IsChecked == true ? "archived" : "draft")).ToArray(); TaskList.ItemsSource = tasks; TaskList.SelectedItem = tasks.FirstOrDefault(x => x.Id == selected);
+        var names = data.Members.GroupBy(m => m.Id).ToDictionary(g => g.Key, g => g.First().Name);
+        var tasks = data.Tasks.Where(x => x.State == (ShowArchived.IsChecked == true ? "archived" : "draft"))
+            .Select(x => x with { AssigneeName = x.AssigneeId is { } a && names.TryGetValue(a, out var n) ? n : null }).ToArray(); TaskList.ItemsSource = tasks; TaskList.SelectedItem = tasks.FirstOrDefault(x => x.Id == selected);
         EmptyTasks.Visibility = tasks.Length == 0 ? Visibility.Visible : Visibility.Collapsed; EmptyTasks.Text = ShowArchived.IsChecked == true ? "没有已归档任务" : "暂无任务";
         ArchiveTask.Content = ShowArchived.IsChecked == true ? "恢复" : "归档"; TaskSelectionChanged(TaskList, null!);
     }
@@ -275,11 +283,6 @@ public partial class MainWindow : Window
     {
         if (busy || controller?.Current is not { } data) return;
         await Run(async () => { var window = new MembersWindow(this, data.Project.Id, () => Api, ConnectAsync); window.ShowDialog(); await RefreshAfterSave(data.Project.Id); });
-    }
-    async void ProgressClick(object sender, RoutedEventArgs e)
-    {
-        if (busy || controller?.SelectedId is not { } id) return;
-        await Run(async () => { var data = await Api.GetAsync<ProjectSnapshot>("projects/" + id); var p = data.Progress; MessageBox.Show(this, $"成员　{p.RegisteredMembers}\n已连接　{p.ConnectedMembers}\n任务　{p.DraftTasks}\n已归档　{p.ArchivedTasks}\n模型调用　{p.ModelCalls}", "进度", MessageBoxButton.OK, MessageBoxImage.None); });
     }
     void AboutClick(object sender, RoutedEventArgs e) => MessageBox.Show(this, "Team 0.3.0\n\n" + database + "\n\n" + (host?.Diagnostic ?? ""), "关于 Team", MessageBoxButton.OK, MessageBoxImage.None);
     void OnKey(object sender, KeyEventArgs e)
