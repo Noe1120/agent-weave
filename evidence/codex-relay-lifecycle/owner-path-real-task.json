@@ -1,0 +1,111 @@
+{
+  "stage": "W38",
+  "mode": "REAL_VENDOR",
+  "path": "owner_http_approval",
+  "started_at": "2026-12-01T03:45:03.037Z",
+  "checks": [
+    {
+      "name": "unapproved_refused",
+      "passed": true
+    },
+    {
+      "name": "native",
+      "passed": true
+    },
+    {
+      "name": "read_only_progress",
+      "passed": true
+    },
+    {
+      "name": "turn",
+      "passed": true
+    },
+    {
+      "name": "task",
+      "passed": true
+    },
+    {
+      "name": "read_only",
+      "passed": true
+    },
+    {
+      "name": "exit",
+      "passed": true
+    },
+    {
+      "name": "revoke",
+      "passed": true
+    },
+    {
+      "name": "bridge",
+      "passed": true
+    },
+    {
+      "name": "cleanup",
+      "passed": true
+    },
+    {
+      "name": "preserved",
+      "passed": true
+    }
+  ],
+  "facts": {
+    "source_config_sha256": "b0a63dbc22d52b22030aff0186a310e94b8f3a6de36ce6388aa6c41efa7df94c",
+    "executable_sha256": "6c5bb28fc2d290b649a060e4a88498511d0df9e51321781573b685ea20835a7e",
+    "client_version": "unlabeled-1cb21d4ee104a51c",
+    "configuration_fingerprint": "de5f39a84f459c59918763dd15255c748acf76f063715320d35664be6d07ceae",
+    "start_status": 200,
+    "start_code": null,
+    "ready_state": "ready",
+    "progress_queries": 200,
+    "progress_mutations": 0,
+    "turns_before_dispatch": 0,
+    "turn_status": 200,
+    "turn_code": null,
+    "receipt": {
+      "state": "consumed",
+      "execution_state": "closed",
+      "turn_state": "completed",
+      "tokens": 19064,
+      "exit_observed": true,
+      "fault": null
+    },
+    "native_reply_matches": true,
+    "task_reads": 1,
+    "gate_denied": 0,
+    "exit": {
+      "code": 0,
+      "exit_observed": true,
+      "forced": false,
+      "fault": null
+    },
+    "second_turn_status": 404,
+    "restart_status": 409,
+    "bridge": [
+      {
+        "initialized": true,
+        "tool_calls": 1,
+        "tool_errors": 0,
+        "fault": null,
+        "stdin_eof": true
+      }
+    ],
+    "exit_confirmed_before_cleanup": true,
+    "residual_config_files": 0,
+    "cleanup": {
+      "deleted": 0,
+      "scanned": 80,
+      "residual_files": 0
+    },
+    "original_process_count": 12,
+    "original_processes_unchanged": true,
+    "source_config_unchanged": true,
+    "controller_start_attempted": true,
+    "launches": null
+  },
+  "cost": "UNKNOWN",
+  "soft_token_threshold": 30000,
+  "limit_is_hard": false,
+  "status": "PASSED_FIXED_CONFIG",
+  "finished_at": "2026-12-01T03:45:18.762Z"
+}

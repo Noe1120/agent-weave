@@ -217,3 +217,4 @@ qa-runtime/
 !/evidence/codex-relay-lifecycle/TRUSTED-LAUNCHER.md
 !/evidence/codex-relay-lifecycle/no-model-new-pin.json
 !/evidence/codex-relay-lifecycle/real-task-new-pin.json
+!/evidence/codex-relay-lifecycle/owner-path-real-task.json
