@@ -11,7 +11,16 @@ public partial class MembersWindow : Window
     bool busy;
     public MembersWindow(Window owner, string project, Func<IWorkspaceApi> api, Func<Task> reconnect) { InitializeComponent(); Owner = owner; this.project = project; this.api = api; this.reconnect = reconnect; Closing += (_, e) => { if (busy) e.Cancel = true; }; }
     async Task Run(Func<Task> action) { if (busy) return; busy = true; Feedback.Text = ""; try { await action(); } catch (Exception ex) { Feedback.Text = FormWindow.Explain(ex); } finally { busy = false; } }
-    async Task Load() { var selected = (MemberList.SelectedItem as Member)?.Id; var snapshot = await api().GetAsync<ProjectSnapshot>("projects/" + project); MemberList.ItemsSource = snapshot.Members; MemberList.SelectedItem = snapshot.Members.FirstOrDefault(x => x.Id == selected); Empty.Visibility = snapshot.Members.Length == 0 ? Visibility.Visible : Visibility.Collapsed; SelectionChanged(MemberList, null!); }
+    async Task Load()
+    {
+        var selected = (MemberList.SelectedItem as Member)?.Id; var snapshot = await api().GetAsync<ProjectSnapshot>("projects/" + project);
+        // Connection state is a read-only owner view; if it cannot be read, members still show.
+        Connection[] connections;
+        try { connections = await api().GetAsync<Connection[]>("projects/" + project + "/connections"); }
+        catch (ApiException) { connections = []; }
+        var members = snapshot.Members.Select(m => m with { ConnectionLine = ConnectionStatus.For(m, connections) }).ToArray();
+        snapshot = snapshot with { Members = members };
+        MemberList.ItemsSource = snapshot.Members; MemberList.SelectedItem = snapshot.Members.FirstOrDefault(x => x.Id == selected); Empty.Visibility = snapshot.Members.Length == 0 ? Visibility.Visible : Visibility.Collapsed; SelectionChanged(MemberList, null!); }
     async Task Saved() { try { await Load(); } catch (Exception ex) { Feedback.Text = "已保存，但刷新失败。\n" + FormWindow.Explain(ex); } }
     async void OnLoaded(object sender, RoutedEventArgs e) => await Run(Load);
     async void RefreshClick(object sender, RoutedEventArgs e) => await Run(Load);

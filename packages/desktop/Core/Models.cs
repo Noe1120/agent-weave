@@ -20,7 +20,9 @@ public sealed record Project(string Id, string Name, string Description, string 
 public sealed record Member(string Id, string ProjectId, string Client, string Name, string Role, string State, string Revision, string CreatedAt, string Connection)
 {
     public string ClientName => Client switch { "codex" => "Codex", "claude_desktop" => "Claude Desktop", "deepseek_harness" => "DeepSeek Harness", _ => Client };
-    public string Status => State == "active" ? "未连接" : "已停用";
+    /// <summary>Filled from the owner's connection list; falls back to the member state alone.</summary>
+    public string? ConnectionLine { get; init; }
+    public string Status => ConnectionLine ?? (State == "active" ? "未连接" : "已停用");
     public string Label => Name + (State == "inactive" ? "（已停用）" : "");
 }
 public sealed record Message(string Id, string ProjectId, string ChannelId, string Body, string Audience, string? RecipientId, string CreatedAt, string? RecipientName, string DeliveryState)
@@ -39,5 +41,35 @@ public sealed record SearchPage(Message[] Items, bool Truncated);
 public sealed record Progress(int RegisteredMembers, int ConnectedMembers, int DraftTasks, int ArchivedTasks, bool ExecutionEnabled, int ModelCalls, string ObservedAt);
 public sealed record ProjectSnapshot(Project Project, Member[] Members, Draft[] Tasks, MessagePage Messages, Progress Progress);
 public sealed record Choice(string? Id, string Label) { public override string ToString() => Label; }
+/// <summary>Owner view of one connection registration. Never carries a credential.</summary>
+public sealed record Connection(string ConnectionId, string ProjectId, string MemberId, string Target, string Revision, string State, string Reason, string? ReplacesConnectionId, string? ReplacedByConnectionId, string ConfigurationFingerprint, string CreatedAt, string ExpiresAt, string InvitationExpiresAt, string RuntimeState, string Qualification);
+public static class ConnectionStatus
+{
+    /// <summary>
+    /// The member's connection line. A registration is not a live session, so
+    /// "registered" never reads as connected; replaced entries are history.
+    /// </summary>
+    public static string For(Member member, IEnumerable<Connection> all)
+    {
+        if (member.State != "active") return "已停用";
+        var current = all.Where(c => c.MemberId == member.Id && c.ReplacedByConnectionId is null)
+            .OrderByDescending(c => c.CreatedAt, StringComparer.Ordinal).FirstOrDefault();
+        return current?.State switch
+        {
+            null => "未邀请",
+            "pending" => "已邀请，待兑换",
+            "registered" => "已登记，未在线",
+            "expired" => current.Reason == "INVITATION_EXPIRED" ? "邀请已过期" : "登记已过期",
+            "revoked" => "已撤销",
+            "invalidated" => current.Reason switch
+            {
+                "MEMBER_CHANGED" => "成员已改动，需重新邀请",
+                "SIGNING_KEY_CHANGED" => "本机密钥已变，需重新邀请",
+                _ => "需重新邀请"
+            },
+            _ => "状态未知"
+        };
+    }
+}
 public sealed class MessageInput { public string Body { get; set; } = ""; public string? RecipientId { get; set; } public CommandAttempt? Pending { get; set; } }
 

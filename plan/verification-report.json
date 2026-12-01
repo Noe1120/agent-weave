@@ -1476,6 +1476,7 @@
     "W37-NATIVE-RELEASE-PREFLIGHT.md",
     "W38-OWNER-CODEX-TASK-PATH.md",
     "W39-DSH-TASK-SESSION.md",
+    "W40-CONNECTION-UI-SPEC.md",
     "WINDOWS-ISOLATION-DECISION.md",
     "contracts/core.schema.json",
     "contracts/error-mapping.json",

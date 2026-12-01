@@ -1,6 +1,8 @@
 # 群聊式 Agent 协作平台：实施设计包 v1.6
 
-当前：[W39 DSH 单任务会话传输](W39-DSH-TASK-SESSION.md)（合成，未运行真实 DSH）。
+当前：[W40 成员连接与任务授权界面规格](W40-CONNECTION-UI-SPEC.md)（待用户确认；已实现只读的成员连接状态）。
+
+此前：[W39 DSH 单任务会话传输](W39-DSH-TASK-SESSION.md)（合成，未运行真实 DSH）。
 
 此前：[W38 主人批准到任务读取的同一产品路径](W38-OWNER-CODEX-TASK-PATH.md)。合成路径和固定新二进制上的一次真实运行均通过（19,064 tokens，金额未知）。仅此固定配置有效，不启用默认启动器。
 

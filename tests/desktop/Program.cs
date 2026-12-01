@@ -64,6 +64,21 @@ Test("response project identity is checked", async () =>
     await Throws<InvalidDataException>(() => controller.SelectProjectAsync("requested"));
     Check(controller.Current is null, "Unexpected project adopted");
 });
+Test("member connection line never presents a registration as online", () =>
+{
+    Member M(string id, string state = "active") => new(id, "p", "codex", "Codex", "", state, "1", "", "not_connected");
+    Connection C(string member, string state, string reason, string created, string? replacedBy = null) =>
+        new(Guid.NewGuid().ToString(), "p", member, "codex", "1", state, reason, null, replacedBy, new string('a', 64), created, "", "", "not_connected", "UNVERIFIED");
+    Check(ConnectionStatus.For(M("a"), []) == "未邀请", "No registration");
+    Check(ConnectionStatus.For(M("a"), [C("a", "pending", "INVITATION_PENDING", "1")]) == "已邀请，待兑换", "Pending invite");
+    Check(ConnectionStatus.For(M("a"), [C("a", "registered", "REGISTERED_NOT_CONNECTED", "1")]) == "已登记，未在线", "Registered is not online");
+    Check(ConnectionStatus.For(M("a"), [C("a", "expired", "INVITATION_EXPIRED", "1")]) == "邀请已过期", "Expired invite");
+    Check(ConnectionStatus.For(M("a"), [C("a", "invalidated", "SIGNING_KEY_CHANGED", "1")]) == "本机密钥已变，需重新邀请", "Key change");
+    Check(ConnectionStatus.For(M("a"), [C("a", "revoked", "REPLACED", "1", "next"), C("a", "pending", "INVITATION_PENDING", "2")]) == "已邀请，待兑换", "Replaced entry is history");
+    Check(ConnectionStatus.For(M("a"), [C("b", "registered", "REGISTERED_NOT_CONNECTED", "1")]) == "未邀请", "Another member's registration");
+    Check(ConnectionStatus.For(M("a", "inactive"), [C("a", "registered", "REGISTERED_NOT_CONNECTED", "1")]) == "已停用", "Inactive member");
+    return Task.CompletedTask;
+});
 Test("data path is explicit absolute and stable, instance key ignores case", async () =>
 {
     Check(DataLocation.Resolve([]).EndsWith(Path.Combine("Team", "core.sqlite")), "Default DB is not per-user");
