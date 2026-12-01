@@ -173,6 +173,14 @@ export async function handleWorkspace(
     result(res, new ConnectionRegistry(w).list(token, connections[1]!));
     return true;
   }
+  const authorizations =
+    /^\/v1\/console\/projects\/([0-9a-f-]{36})\/task-authorizations$/i.exec(
+      path,
+    );
+  if (authorizations) {
+    result(res, new OwnerTaskAuthorizations(w).list(token, authorizations[1]!));
+    return true;
+  }
   const authorization =
     /^\/v1\/console\/projects\/([0-9a-f-]{36})\/task-authorizations\/([0-9a-f-]{36})$/i.exec(
       path,

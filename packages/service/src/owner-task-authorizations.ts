@@ -105,6 +105,19 @@ export class OwnerTaskAuthorizations {
             : r.data.state;
     return { ...q, state };
   }
+  /** Owner list for one project: every decision with its receipt, newest first; read-only. */
+  list(owner: string, project: string) {
+    this.w.auth.authorize(owner);
+    if (!uuid(project)) reject(400, "INVALID_REQUEST");
+    return this.w.store.db
+      .prepare(
+        "SELECT id FROM resources WHERE project_id=? AND kind=? ORDER BY rowid DESC LIMIT 200",
+      )
+      .all(project, kind)
+      .map((row) =>
+        this.read(owner, project, String(row.id).slice("owner-task:".length)),
+      );
+  }
   read(owner: string, project: string, runtime: string) {
     this.w.auth.authorize(owner);
     const r = this.load(runtime);

@@ -1064,4 +1064,21 @@ test("owner can approve only a registered Codex single task; replay and polling 
     "expired",
   );
   assert.equal(f.store.getResource(runtime), undefined);
+  const listPath = `/v1/console/projects/${f.project.id}/task-authorizations`;
+  const beforeList = changes();
+  const listed = (await f.call(listPath)).body.data;
+  assert.equal(changes(), beforeList);
+  assert.deepEqual(
+    listed.map((x: any) => [x.runtime_id, x.state, x.execution]),
+    [
+      [second.runtime_id, "expired", null],
+      [runtime, "revoked", null],
+    ],
+  );
+  assert.equal((await f.call(listPath, undefined, {})).status, 401);
+  assert.deepEqual(
+    (await f.call(`/v1/console/projects/${randomUUID()}/task-authorizations`))
+      .body.data,
+    [],
+  );
 });

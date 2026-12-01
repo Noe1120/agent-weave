@@ -32,6 +32,10 @@ public sealed record Message(string Id, string ProjectId, string ChannelId, stri
 }
 public sealed record Draft(string Id, string ProjectId, string Title, string Description, string Acceptance, string? AssigneeId, string State, string Revision, string CreatedAt, string UpdatedAt)
 {
+    /// <summary>Latest owner decision for this task, display only.</summary>
+    public string? RunLine { get; init; }
+    public bool RunNeedsOwner { get; init; }
+    public bool RunDone { get; init; }
     /// <summary>Display only, filled from the project's members; never sent to the service.</summary>
     public string? AssigneeName { get; init; }
     public string Status => State == "archived" ? "已归档" : "草稿";
@@ -41,6 +45,28 @@ public sealed record SearchPage(Message[] Items, bool Truncated);
 public sealed record Progress(int RegisteredMembers, int ConnectedMembers, int DraftTasks, int ArchivedTasks, bool ExecutionEnabled, int ModelCalls, string ObservedAt);
 public sealed record ProjectSnapshot(Project Project, Member[] Members, Draft[] Tasks, MessagePage Messages, Progress Progress);
 public sealed record Choice(string? Id, string Label) { public override string ToString() => Label; }
+public sealed record AuthorizationExecution(string State, string TurnState, int? Tokens, bool ExitObserved, string? Fault);
+/// <summary>The owner's single-task decision with its persisted receipt; never native output or credentials.</summary>
+public sealed record TaskAuthorization(string RuntimeId, string TaskId, string ConnectionId, string Model, int SoftTokens, string ExpiresAt, string State, AuthorizationExecution? Execution)
+{
+    /// <summary>Approved-but-unused and an unfinished run are things the owner may need to act on.</summary>
+    public bool NeedsOwner => State == "approved" || Execution?.State is "unknown" or "failed" or "disconnected";
+    public bool Done => Execution is { State: "closed", TurnState: "completed", ExitObserved: true };
+    public string Line => (State, Execution) switch
+    {
+        ("revoked", _) => "已撤销",
+        ("expired", null) => "批准已过期，未执行",
+        ("invalidated", null) => "批准已失效，未执行",
+        ("approved", null) => "已批准，等待执行",
+        (_, { State: "closed", TurnState: "completed" } e) => "已完成" + Usage(e),
+        (_, { State: "closed" } e) => "已结束" + Usage(e),
+        (_, { State: "failed" }) => "执行失败",
+        (_, { State: "disconnected" }) => "连接中断",
+        (_, { State: "unknown" }) => "状态未知",
+        _ => "已批准"
+    };
+    static string Usage(AuthorizationExecution e) => e.Tokens is { } t ? $" · {t:N0} tokens" : " · 用量未记录";
+}
 public sealed record PinnedFile(string Path, string Sha256Prefix);
 /// <summary>An owner-pinned install as the service checked it just now; never a credential.</summary>
 public sealed record PinnedClient(string Target, string ClientVersion, string? Route, string? Model, PinnedFile[] Files, string State, string CheckedAt)

@@ -88,6 +88,17 @@ Test("pinned client payload binds from the service shape and only a match is rea
     Check(!list[1].Ready && list[1].StateLine == "本机程序已变，需重新固定" && list[1].Detail == "0.2.1", "Changed line");
     return Task.CompletedTask;
 });
+Test("task authorization receipt binds and never reads missing usage as zero", () =>
+{
+    var json = """[{"runtime_id":"r1","task_id":"t1","connection_id":"c","model":"m","soft_tokens":30000,"expires_at":"x","state":"consumed","execution":{"state":"closed","turn_state":"completed","tokens":19064,"exit_observed":true,"fault":null},"project_id":"p","target":"codex","configuration_fingerprint":"f","route":"r"},{"runtime_id":"r2","task_id":"t1","connection_id":"c","model":"m","soft_tokens":1,"expires_at":"x","state":"consumed","execution":{"state":"closed","turn_state":"failed","tokens":null,"exit_observed":true,"fault":null}},{"runtime_id":"r3","task_id":"t2","connection_id":"c","model":"m","soft_tokens":1,"expires_at":"x","state":"approved","execution":null},{"runtime_id":"r4","task_id":"t2","connection_id":"c","model":"m","soft_tokens":1,"expires_at":"x","state":"consumed","execution":{"state":"unknown","turn_state":"unknown","tokens":null,"exit_observed":false,"fault":"CODEX_TURN_UNKNOWN"}}]""";
+    var list = JsonSerializer.Deserialize<TaskAuthorization[]>(json, ApiClient.Json)!;
+    Check(list[0].Line == "已完成 · 19,064 tokens" && !list[0].NeedsOwner && list[0].Done, "Completed");
+    Check(!list[1].Done && !list[3].Done, "Only an observed completed exit is done");
+    Check(list[1].Line == "已结束 · 用量未记录", "Missing usage is not zero");
+    Check(list[2].Line == "已批准，等待执行" && list[2].NeedsOwner, "Approved waits");
+    Check(list[3].Line == "状态未知" && list[3].NeedsOwner, "Unknown needs owner");
+    return Task.CompletedTask;
+});
 Test("data path is explicit absolute and stable, instance key ignores case", async () =>
 {
     Check(DataLocation.Resolve([]).EndsWith(Path.Combine("Team", "core.sqlite")), "Default DB is not per-user");

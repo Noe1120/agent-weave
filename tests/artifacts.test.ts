@@ -21,7 +21,7 @@ test("generated artifacts match authoritative source without rewriting", () => {
 });
 test("OpenAPI has all eight request operations, seven resource projections and full error mapping", () => {
   assert.equal(openapi.openapi, "3.1.1");
-  assert.equal(Object.keys(openapi.paths).length, 25);
+  assert.equal(Object.keys(openapi.paths).length, 26);
   assert.deepEqual(openapi.paths["/v1/console/clients"].get.security, [
     { ownerSession: [] },
   ]);

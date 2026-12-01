@@ -3652,6 +3652,210 @@
         }
       }
     },
+    "/v1/console/projects/{project_id}/task-authorizations": {
+      "get": {
+        "operationId": "v1_console_projects_project_id_task_authorizations",
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Loopback single owner only. Bearer forbidden. Cookie HttpOnly; SameSite=Strict; Path=/v1/console. Not a multi-user or OS isolation boundary.",
+        "responses": {
+          "200": {
+            "description": "Single-owner workspace result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Explicit safe rejection; no hidden fallback or native dispatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkspaceError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransportError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Explicit safe rejection; no hidden fallback or native dispatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkspaceError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransportError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Explicit safe rejection; no hidden fallback or native dispatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkspaceError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransportError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Explicit safe rejection; no hidden fallback or native dispatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkspaceError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransportError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Explicit safe rejection; no hidden fallback or native dispatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkspaceError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransportError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Explicit safe rejection; no hidden fallback or native dispatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkspaceError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransportError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Explicit safe rejection; no hidden fallback or native dispatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkspaceError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransportError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Explicit safe rejection; no hidden fallback or native dispatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkspaceError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransportError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Explicit safe rejection; no hidden fallback or native dispatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkspaceError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransportError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Explicit safe rejection; no hidden fallback or native dispatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkspaceError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransportError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/console/clients": {
       "get": {
         "operationId": "v1_console_clients",

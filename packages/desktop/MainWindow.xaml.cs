@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     string? wantedProject;
     bool busy, rendering, closing, closed;
     List<Message> messages = [];
+    TaskAuthorization[] authorizations = [];
     string? before;
     bool searching;
     IWorkspaceApi Api => host?.Api ?? throw new InvalidOperationException("服务尚未连接。");
@@ -136,6 +137,10 @@ public partial class MainWindow : Window
         ProjectTitle.Text = (ProjectList.Items.OfType<Project>().FirstOrDefault(x => x.Id == id))?.Name ?? "";
         try { await controller!.SelectProjectAsync(id); } catch { ShowEmpty("暂时无法读取"); throw; }
         if (controller.Current?.Project.Id != id) return;
+        // Receipts are a read-only extra; an older service without the list still shows the project.
+        try { authorizations = await Api.GetAsync<TaskAuthorization[]>("projects/" + id + "/task-authorizations"); }
+        catch (ApiException) { authorizations = []; }
+        if (controller.Current?.Project.Id != id) return;
         wantedProject = id; RenderProject();
     }
     void RenderProject()
@@ -182,8 +187,16 @@ public partial class MainWindow : Window
         if (controller?.Current is not { } data) return;
         var selected = (TaskList.SelectedItem as Draft)?.Id;
         var names = data.Members.GroupBy(m => m.Id).ToDictionary(g => g.Key, g => g.First().Name);
+        // The list is newest first, so the first decision per task is its latest.
+        var runs = authorizations.GroupBy(a => a.TaskId).ToDictionary(g => g.Key, g => g.First());
         var tasks = data.Tasks.Where(x => x.State == (ShowArchived.IsChecked == true ? "archived" : "draft"))
-            .Select(x => x with { AssigneeName = x.AssigneeId is { } a && names.TryGetValue(a, out var n) ? n : null }).ToArray(); TaskList.ItemsSource = tasks; TaskList.SelectedItem = tasks.FirstOrDefault(x => x.Id == selected);
+            .Select(x => x with
+            {
+                AssigneeName = x.AssigneeId is { } a && names.TryGetValue(a, out var n) ? n : null,
+                RunLine = runs.TryGetValue(x.Id, out var r) ? r.Line : null,
+                RunNeedsOwner = runs.TryGetValue(x.Id, out var q) && q.NeedsOwner,
+                RunDone = runs.TryGetValue(x.Id, out var d) && d.Done
+            }).ToArray(); TaskList.ItemsSource = tasks; TaskList.SelectedItem = tasks.FirstOrDefault(x => x.Id == selected);
         EmptyTasks.Visibility = tasks.Length == 0 ? Visibility.Visible : Visibility.Collapsed; EmptyTasks.Text = ShowArchived.IsChecked == true ? "没有已归档任务" : "暂无任务";
         ArchiveTask.Content = ShowArchived.IsChecked == true ? "恢复" : "归档"; TaskSelectionChanged(TaskList, null!);
     }

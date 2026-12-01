@@ -138,7 +138,19 @@
         </Border>
        </Grid>
        <Grid><TextBlock x:Name="EmptyTasks" Text="暂无任务" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        <ListBox x:Name="TaskList" SelectionChanged="TaskSelectionChanged" MouseDoubleClick="TaskDoubleClick" KeyDown="TaskKey" AutomationProperties.Name="任务" AutomationProperties.AutomationId="TaskList"><ListBox.ItemTemplate><DataTemplate><DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding AssigneeName}" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="16,0,4,0" TextWrapping="NoWrap"/><StackPanel><TextBlock Text="{Binding Title}" FontWeight="SemiBold"/><TextBlock Text="{Binding Description}" Foreground="{StaticResource Muted}" MaxHeight="40" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/></StackPanel></DockPanel></DataTemplate></ListBox.ItemTemplate></ListBox>
+        <ListBox x:Name="TaskList" SelectionChanged="TaskSelectionChanged" MouseDoubleClick="TaskDoubleClick" KeyDown="TaskKey" AutomationProperties.Name="任务" AutomationProperties.AutomationId="TaskList"><ListBox.ItemTemplate><DataTemplate><DockPanel>
+         <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,4,0">
+          <TextBlock Text="{Binding AssigneeName}" FontSize="12" Foreground="{StaticResource Muted}" HorizontalAlignment="Right" TextWrapping="NoWrap"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,3,0,0">
+           <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers><DataTrigger Binding="{Binding RunLine}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></StackPanel.Style>
+           <Ellipse Width="7" Height="7" VerticalAlignment="Center" Margin="0,0,6,0">
+            <Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#A1A1A1"/><Style.Triggers><DataTrigger Binding="{Binding RunDone}" Value="True"><Setter Property="Fill" Value="#16A34A"/></DataTrigger><DataTrigger Binding="{Binding RunNeedsOwner}" Value="True"><Setter Property="Fill" Value="{StaticResource Attention}"/></DataTrigger></Style.Triggers></Style></Ellipse.Style>
+           </Ellipse>
+           <TextBlock Text="{Binding RunLine}" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="NoWrap"/>
+          </StackPanel>
+         </StackPanel>
+         <StackPanel><TextBlock Text="{Binding Title}" FontWeight="SemiBold"/><TextBlock Text="{Binding Description}" Foreground="{StaticResource Muted}" MaxHeight="40" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/></StackPanel>
+        </DockPanel></DataTemplate></ListBox.ItemTemplate></ListBox>
        </Grid>
       </DockPanel>
      </TabItem>
