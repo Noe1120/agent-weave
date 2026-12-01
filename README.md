@@ -8,6 +8,7 @@
 | --- | --- |
 | 离线测试 | `npm run verify` 726/726，0 失败、0 跳过；新增单元 5 项；原生 14+1、旧包 989 文件、P0 13 项、设计校验通过。 |
 | 合成用户路径 | `node tests/owner-codex-task-walkthrough.mjs`：未批准不启动；200 次查询零写入、零回合；桥读任务 1 次、原生回复匹配；回执记录退出；再发/再启动被拒；凭据零残留。宿主是 Node 夹具，不是 Codex。 |
+| 单次验收脚本 | `tests/owner-codex-task-live.mjs` 已就绪：合成演练 11/11 通过；失败演练只记一次失败、不重试。真实模式需显式给出全部固定值，未运行。`npm run test:codex:owner:walkthrough` 单独执行。 |
 | 真实客户端 | 本轮 0 次启动、0 次模型调用。W33 是旧固定版本的证据，不能算新入口通过。本机 Codex 二进制已更换（SHA-256 `6c5bb28f…`），与 W33 固定值不同。 |
 | 产品验收 | 190 AT＋60 CA 仍 NOT_RUN；Windows 隔离、原生 UI 点击、正式签名未做。 |
 

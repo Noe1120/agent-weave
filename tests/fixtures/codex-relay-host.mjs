@@ -103,7 +103,13 @@ for await (const text of createInterface({ input: process.stdin })) {
       },
       {
         method: "turn/completed",
-        params: { threadId, turn: { id, status: "completed" } },
+        params: {
+          threadId,
+          turn: {
+            id,
+            status: process.argv[3] === "turn-fail" ? "failed" : "completed",
+          },
+        },
       },
     ])
       process.stdout.write(JSON.stringify(notification) + "\n");

@@ -21,6 +21,16 @@ HTTP 面没有新增路由或参数；不接受命令行、凭据路径或模型
 - `node tests/owner-codex-task-walkthrough.mjs`（编译产物）：主人配对 → 邀请/兑换 → 未批准启动 404、连接凭据当控制凭据 401、启动次数 0 → 主人批准 → 启动及幂等重放（1 次启动）→ 200 次进度/回执查询零写入、无回合、无任务读取 → approved-turn → 真实桥经入口读平台任务 1 次（tool_calls 1、错误 0、stdin EOF）→ 原生回复为 `任务ID: draft` → 主人回执 consumed、turn completed、tokens 64（夹具值）、退出已观察、fault 为空 → 再发 404、再启动 409、批准重放仍 consumed → 读 grant 失效 → home 与桥配置已删，凭据扫描零残留。宿主是仓库内 Node 夹具（`codex-relay-host.mjs`），桥、relay、生命周期组合与生产相同。
 - 回归：`npm run verify` 726/726，0 失败/0 跳过；两条旧编译走查、原生 14+1、旧包 989 文件、P0 13 项、设计校验通过。
 
+## 单次验收脚本（已演练，未真实运行）
+
+`tests/owner-codex-task-live.mjs` 沿同一 HTTP 路径做一次尝试，报告只含布尔量、计数、状态和摘要，不含模型原文、配置内容或令牌。默认必须选 `--fixture`；`--allow-once-vendor` 需显式给出安装目录、二进制 SHA-256、版本、`%USERPROFILE%\.codex\config.toml`、provider、模型和路由，任一缺失或输出目录已存在都在写任何文件前退出。真实模式在唯一一次启动前写 `authorization-used.json`（独占创建），回合前写 `turn-attempt.json`；provider 重试为 0，软阈值默认 30,000。启动后只读等待回执，不重发、不恢复。
+
+- 合成演练 `--fixture`：11 项检查全部通过，状态 `SYNTHETIC_REHEARSAL_PASS`。
+- 失败演练 `--fixture --fixture-host turn-fail`：仅 `turn` 一项失败，状态 `FAILED`；启动 1 次、读任务 1 次，再发 404、再启动 409，没有第二次尝试。
+- `npm run test:codex:owner:walkthrough` 依次跑编译走查、旧主人走查和上述两项脚本测试。
+
+首次把脚本测试放进 `npm test` 时全量 727/728：已有的 `runner-process` 测试在 10 秒等待内超时（单独运行 4.7–4.9 秒，3/3 通过）。原因是两项新测试各起一个完整编译服务（8–13 秒），在 2 路并发下挤占了该测试的时间。处理是把脚本测试移到上面的独立命令，未放宽任何超时；移出后全量 726/726。
+
 ## 边界
 
 这只证明组合路径在合成宿主上成立，不证明厂商模型会选用工具。真实验收前须只读核对安装：本日 `%LOCALAPPDATA%\OpenAI\Codex\bin` 下只有 `1cb21d4ee104a51c`，`codex.exe` SHA-256 `6c5bb28f…835a7e`，与 W33 固定的 `c38161ad8494f88c` / `094d4db4…f6b4` 不同，版本号未从文件元数据读出。W33 的证据不能用于新入口；更换固定版本需用户决定。真实运行需新的单次授权。
