@@ -1,6 +1,9 @@
 namespace Team.Core;
 
-public sealed record Project(string Id, string Name, string Description, string PublicChannelId, string Revision, string CreatedAt);
+public sealed record Project(string Id, string Name, string Description, string PublicChannelId, string Revision, string CreatedAt)
+{
+    public string Initial => string.IsNullOrWhiteSpace(Name) ? "#" : System.Globalization.StringInfo.GetNextTextElement(Name.Trim()).ToUpperInvariant();
+}
 public sealed record Member(string Id, string ProjectId, string Client, string Name, string Role, string State, string Revision, string CreatedAt, string Connection)
 {
     public string ClientName => Client switch { "codex" => "Codex", "claude_desktop" => "Claude Desktop", "deepseek_harness" => "DeepSeek Harness", _ => Client };

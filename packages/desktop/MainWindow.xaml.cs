@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Automation;
 using Team.Core;
 
 namespace Team;
@@ -32,9 +33,10 @@ public partial class MainWindow : Window
         busy = value;
         NewProject.IsEnabled = !value && host?.IsRunning == true;
         ProjectList.IsEnabled = !value && host?.IsRunning == true;
-        ContentTabs.IsEnabled = !value && host?.IsRunning == true && controller?.Current is not null;
+        var open = !value && host?.IsRunning == true && controller?.Current is not null;
+        ContentTabs.IsEnabled = RailConversation.IsEnabled = RailTasks.IsEnabled = open;
         RefreshButton.IsEnabled = !value && host?.IsRunning == true && wantedProject is not null;
-        MembersButton.IsEnabled = ProgressButton.IsEnabled = !value && host?.IsRunning == true && controller?.Current is not null;
+        MembersButton.IsEnabled = ProgressButton.IsEnabled = FindButton.IsEnabled = open;
         Reconnect.IsEnabled = !value;
     }
     async Task Run(Func<Task> work)
@@ -52,7 +54,7 @@ public partial class MainWindow : Window
     // One status line: a colored dot carries the state, the text names it once.
     void SetStatus(string text, bool connected)
     {
-        StatusText.Text = text; StatusDot.ToolTip = text;
+        StatusText.Text = connected ? "" : text; StatusDot.ToolTip = text; AutomationProperties.SetName(StatusDot, text);
         StatusDot.Fill = connected ? new SolidColorBrush(Color.FromRgb(52, 168, 83)) : new SolidColorBrush(Color.FromRgb(185, 185, 191));
     }
     void ShowEmpty(string text, bool offerProject = false)
@@ -108,7 +110,7 @@ public partial class MainWindow : Window
         ProjectTitle.ToolTip = string.IsNullOrWhiteSpace(data.Project.Description) ? null : data.Project.Description;
         System.Windows.Automation.AutomationProperties.SetHelpText(ProjectTitle, data.Project.Description);
         EmptyProject.Visibility = FirstProject.Visibility = Visibility.Collapsed; ContentTabs.Visibility = Visibility.Visible;
-        messages = data.Messages.Items.ToList(); before = data.Messages.NextBefore; searching = false; SearchInput.Text = ""; ClearSearch.Visibility = Visibility.Collapsed;
+        messages = data.Messages.Items.ToList(); before = data.Messages.NextBefore; searching = false; SearchInput.Text = ""; SearchBar.Visibility = Visibility.Collapsed;
         var input = controller!.Input(data.Project.Id);
         var choices = new List<Choice> { new(null, "所有人") }; choices.AddRange(data.Members.Select(x => new Choice(x.Id, "仅 " + x.Label)));
         if (input.RecipientId is not null && choices.All(x => x.Id != input.RecipientId)) choices.Add(new(input.RecipientId, "原收件人（不可用）"));
@@ -116,9 +118,22 @@ public partial class MainWindow : Window
         Recipient.IsEnabled = MessageInput.IsEnabled = input.Pending is null; SaveMessage.Content = input.Pending is null ? "保存" : "重试保存";
         RenderMessages(true); RenderTasks(); rendering = false;
     }
+    // A centered time appears only before the first message and after a gap of 30 minutes.
+    static MessageRow[] Rows(IReadOnlyList<Message> list)
+    {
+        var rows = new MessageRow[list.Count]; DateTimeOffset? last = null;
+        for (var i = 0; i < list.Count; i++)
+        {
+            DateTimeOffset? at = DateTimeOffset.TryParse(list[i].CreatedAt, out var t) ? t.ToLocalTime() : null;
+            var gap = at is { } now && (last is null || now - last.Value > TimeSpan.FromMinutes(30));
+            rows[i] = new(list[i], gap ? Divider(at!.Value) : null); if (at is not null) last = at;
+        }
+        return rows;
+    }
+    static string Divider(DateTimeOffset at) => at.Date == DateTimeOffset.Now.Date ? at.ToString("HH:mm") : at.Year == DateTimeOffset.Now.Year ? at.ToString("M月d日 HH:mm") : at.ToString("yyyy年M月d日 HH:mm");
     void RenderMessages(bool bottom = false)
     {
-        MessageList.ItemsSource = messages.ToArray(); EmptyMessages.Visibility = messages.Count == 0 ? Visibility.Visible : Visibility.Collapsed; EmptyMessages.Text = searching ? "未找到消息" : "暂无消息";
+        MessageList.ItemsSource = Rows(messages); EmptyMessages.Visibility = messages.Count == 0 ? Visibility.Visible : Visibility.Collapsed; EmptyMessages.Text = searching ? "未找到消息" : "暂无消息";
         OlderMessages.Visibility = !searching && before is not null ? Visibility.Visible : Visibility.Collapsed;
         if (bottom) Dispatcher.BeginInvoke(() => MessageScroll.ScrollToEnd(), System.Windows.Threading.DispatcherPriority.Loaded);
     }
@@ -176,10 +191,36 @@ public partial class MainWindow : Window
     {
         if (busy || controller?.SelectedId is not { } id) return;
         var q = SearchInput.Text; if (string.IsNullOrWhiteSpace(q)) { SearchInput.Focus(); return; }
-        await Run(async () => { var result = await Api.GetAsync<SearchPage>("projects/" + id + "/search?q=" + Uri.EscapeDataString(q)); messages = result.Items.ToList(); searching = true; ClearSearch.Visibility = Visibility.Visible; RenderMessages(); if (result.Truncated) ShowError("仅显示最近 50 条匹配消息，请缩小搜索范围。"); });
+        await Run(async () => { var result = await Api.GetAsync<SearchPage>("projects/" + id + "/search?q=" + Uri.EscapeDataString(q)); messages = result.Items.ToList(); searching = true; RenderMessages(); if (result.Truncated) ShowError("仅显示最近 50 条匹配消息，请缩小搜索范围。"); });
     }
-    void SearchKey(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) { e.Handled = true; SearchClick(sender, new()); } }
-    async void ClearSearchClick(object sender, RoutedEventArgs e) { if (!busy && wantedProject is { } id) await Run(() => LoadProject(id)); }
+    void SearchKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { e.Handled = true; SearchClick(sender, new()); }
+        else if (e.Key == Key.Escape) { e.Handled = true; ClearSearchClick(sender, new()); }
+    }
+    void FindClick(object sender, RoutedEventArgs e) => OpenSearch();
+    void OpenSearch()
+    {
+        if (controller?.Current is null) return;
+        RailConversation.IsChecked = true; SearchBar.Visibility = Visibility.Visible;
+        Dispatcher.BeginInvoke(() => { SearchInput.Focus(); SearchInput.SelectAll(); }, System.Windows.Threading.DispatcherPriority.Input);
+    }
+    async void ClearSearchClick(object sender, RoutedEventArgs e)
+    {
+        SearchBar.Visibility = Visibility.Collapsed;
+        if (!searching) { SearchInput.Text = ""; return; }
+        if (!busy && wantedProject is { } id) await Run(() => LoadProject(id));
+    }
+    void RailChecked(object sender, RoutedEventArgs e)
+    {
+        if (ContentTabs is null) return;
+        ContentTabs.SelectedIndex = RailTasks.IsChecked == true ? 1 : 0;
+    }
+    void PageChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (e.Source != ContentTabs) return;
+        if (ContentTabs.SelectedIndex == 1) RailTasks.IsChecked = true; else RailConversation.IsChecked = true;
+    }
     async void OlderClick(object sender, RoutedEventArgs e)
     {
         if (busy || controller?.SelectedId is not { } id || before is null) return;
@@ -245,7 +286,7 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.F5) { e.Handled = true; RefreshClick(sender, new()); }
         else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.N) { e.Handled = true; NewProjectClick(sender, new()); }
-        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F) { e.Handled = true; ContentTabs.SelectedIndex = 0; SearchInput.Focus(); SearchInput.SelectAll(); }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F) { e.Handled = true; OpenSearch(); }
     }
     async void OnClosing(object? sender, CancelEventArgs e)
     {
