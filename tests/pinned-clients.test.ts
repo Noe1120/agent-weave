@@ -10,6 +10,7 @@ import { CoreService } from "../packages/service/src/service.ts";
 import { WorkspaceService } from "../packages/service/src/workspace-service.ts";
 import { createServer } from "../packages/service/src/http.ts";
 import {
+  loadPinned,
   parsePinnedClients,
   pinnedClients,
 } from "../packages/service/src/pinned-clients.ts";
@@ -115,6 +116,32 @@ test("pinned install check reports match, change and missing without exposing fu
   unlinkSync(join(f.root, "codex.exe"));
   [c] = await pinnedClients(f.file);
   assert.equal(c!.state, "missing");
+});
+
+test("single-client operations check only their target while validating the whole manifest", async (t) => {
+  const f = install(t);
+  const config = f.doc();
+  config.clients.push({
+    ...config.clients[0]!,
+    target: "deepseek_harness",
+    files: [{ path: "absent.exe", sha256: sha("other") }],
+  });
+  writeFileSync(f.file, JSON.stringify(config));
+  const target = await loadPinned(f.file, "codex");
+  assert.deepEqual(
+    target.map((row) => [row.client.target, row.state]),
+    [["codex", "pinned_match"]],
+  );
+  assert.deepEqual(await loadPinned(f.file, "claude_desktop"), []);
+  assert.equal((await pinnedClients(f.file)).length, 2);
+  writeFileSync(
+    f.file,
+    JSON.stringify({
+      ...config,
+      clients: [config.clients[0], { ...config.clients[1], unexpected: true }],
+    }),
+  );
+  await assert.rejects(loadPinned(f.file, "codex"), /CLIENTS_CONFIG_INVALID/);
 });
 
 test("owner clients route needs the owner session and reads without writes", async (t) => {

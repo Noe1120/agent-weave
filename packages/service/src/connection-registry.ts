@@ -72,49 +72,40 @@ export class ConnectionRegistry {
     const r = this.w.store.getResource<Registration>(id);
     return r?.kind === kind ? r : undefined;
   }
-  private state(r: Resource<Registration>) {
-    if (r.data.state === "revoked") return "revoked";
-    const m = this.member(r.project_id, r.data.member_id);
-    if (
-      !m ||
-      m.state !== "active" ||
-      m.revision !== r.data.member_revision ||
-      m.client !== r.data.target ||
-      this.keyDigest() !== r.data.key_digest
-    )
-      return "invalidated";
-    if (
-      this.w.now() >=
-      (r.data.state === "pending" ? r.data.invite_expires : r.data.expires)
-    )
-      return "expired";
-    return r.data.state;
-  }
-  private reason(r: Resource<Registration>) {
-    if (r.data.replaced_by_connection_id) return "REPLACED";
-    if (r.data.state === "revoked") return "REVOKED";
-    const m = this.member(r.project_id, r.data.member_id);
-    if (!m || m.state !== "active") return "MEMBER_UNAVAILABLE";
-    if (m.revision !== r.data.member_revision || m.client !== r.data.target)
-      return "MEMBER_CHANGED";
-    if (this.keyDigest() !== r.data.key_digest) return "SIGNING_KEY_CHANGED";
-    if (this.state(r) === "expired")
-      return r.data.state === "pending"
-        ? "INVITATION_EXPIRED"
-        : "CREDENTIAL_EXPIRED";
-    return r.data.state === "pending"
-      ? "INVITATION_PENDING"
-      : "REGISTERED_NOT_CONNECTED";
+  private status(r: Resource<Registration>): {
+    state: Registration["state"] | "invalidated" | "expired";
+    reason: string;
+  } {
+    const d = r.data;
+    if (d.state === "revoked") return { state: "revoked", reason: "REVOKED" };
+    const m = this.member(r.project_id, d.member_id);
+    if (!m || m.state !== "active")
+      return { state: "invalidated", reason: "MEMBER_UNAVAILABLE" };
+    if (m.revision !== d.member_revision || m.client !== d.target)
+      return { state: "invalidated", reason: "MEMBER_CHANGED" };
+    if (this.keyDigest() !== d.key_digest)
+      return { state: "invalidated", reason: "SIGNING_KEY_CHANGED" };
+    const pending = d.state === "pending";
+    if (this.w.now() >= (pending ? d.invite_expires : d.expires))
+      return {
+        state: "expired",
+        reason: pending ? "INVITATION_EXPIRED" : "CREDENTIAL_EXPIRED",
+      };
+    return {
+      state: d.state,
+      reason: pending ? "INVITATION_PENDING" : "REGISTERED_NOT_CONNECTED",
+    };
   }
   private view(r: Resource<Registration>) {
+    const { state, reason } = this.status(r);
     return {
       connection_id: r.id,
       project_id: r.project_id,
       member_id: r.data.member_id,
       target: r.data.target,
       revision: r.revision,
-      state: this.state(r),
-      reason: this.reason(r),
+      state,
+      reason: r.data.replaced_by_connection_id ? "REPLACED" : reason,
       replaces_connection_id: r.data.replaces_connection_id ?? null,
       replaced_by_connection_id: r.data.replaced_by_connection_id ?? null,
       configuration_fingerprint: r.data.configuration_fingerprint,
@@ -156,9 +147,7 @@ export class ConnectionRegistry {
       reject(404, "NOT_FOUND_OR_DENIED");
     const member = this.member(q.project_id, memberId);
     if (!member) reject(404, "NOT_FOUND_OR_DENIED");
-    const pin = (await loadPinned(this.w.clientsFile)).find(
-      (row) => row.client.target === member.client,
-    );
+    const [pin] = await loadPinned(this.w.clientsFile, member.client);
     if (!pin) reject(409, "CLIENT_NOT_PINNED");
     if (pin.state !== "pinned_match") reject(409, "CLIENT_PIN_MISMATCH");
     const { use_pinned_installation: _, ...request } = q;
@@ -214,9 +203,10 @@ export class ConnectionRegistry {
       if (r.data.replaces_connection_id) reject(409, "ACTION_PAYLOAD_CONFLICT");
       if (r.data.invite_payload !== payload)
         reject(409, "ACTION_PAYLOAD_CONFLICT");
-      if (this.state(r) !== "pending") reject(409, "INVITATION_NOT_PENDING");
+      const view = this.view(r);
+      if (view.state !== "pending") reject(409, "INVITATION_NOT_PENDING");
       return {
-        ...this.view(r),
+        ...view,
         invitation_token: this.credential(r, "invite"),
       };
     }
@@ -228,7 +218,7 @@ export class ConnectionRegistry {
     if (
       existing.some((row) =>
         ["pending", "registered"].includes(
-          this.state(this.load(String(row.id))!),
+          this.status(this.load(String(row.id))!).state,
         ),
       )
     )
@@ -295,10 +285,11 @@ export class ConnectionRegistry {
         if (old.data.replacement_payload !== payload)
           reject(409, "ACTION_PAYLOAD_CONFLICT");
         const replacement = this.load(old.data.replaced_by_connection_id!);
-        if (!replacement || this.state(replacement) !== "pending")
-          reject(409, "INVITATION_NOT_PENDING");
+        if (!replacement) reject(409, "INVITATION_NOT_PENDING");
+        const view = this.view(replacement);
+        if (view.state !== "pending") reject(409, "INVITATION_NOT_PENDING");
         return {
-          ...this.view(replacement),
+          ...view,
           invitation_token: this.credential(replacement, "invite"),
         };
       }
@@ -355,7 +346,7 @@ export class ConnectionRegistry {
       if (
         !r ||
         !sameToken(token, r.data.invite_hash) ||
-        !["pending", "registered"].includes(this.state(r)) ||
+        !["pending", "registered"].includes(this.status(r).state) ||
         this.w.now() >= r.data.invite_expires ||
         q.configuration_fingerprint !== r.data.configuration_fingerprint
       )
@@ -375,18 +366,18 @@ export class ConnectionRegistry {
   }
   read(token: string, id: string) {
     const r = this.load(id);
-    if (
-      !r ||
-      !sameToken(token, r.data.connection_hash) ||
-      this.state(r) !== "registered"
-    )
+    if (!r || !sameToken(token, r.data.connection_hash))
       reject(401, "CONNECTION_CREDENTIAL_INVALID");
-    return this.view(r);
+    const view = this.view(r);
+    if (view.state !== "registered")
+      reject(401, "CONNECTION_CREDENTIAL_INVALID");
+    return view;
   }
   /** Trusted in-process authorization metadata only; no credential or native identity. */
   registered(id: string) {
     const r = this.load(id);
-    return r && this.state(r) === "registered" ? this.view(r) : undefined;
+    const view = r && this.view(r);
+    return view?.state === "registered" ? view : undefined;
   }
   list(owner: string, project: string) {
     this.w.auth.authorize(owner);

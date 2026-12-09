@@ -143,7 +143,10 @@ async function check(c: PinnedClient): Promise<PinState> {
   return state;
 }
 /** Trusted in-process read: each pin with its current install check. */
-export async function loadPinned(file: string | undefined) {
+export async function loadPinned(
+  file: string | undefined,
+  target?: PinnedClient["target"],
+) {
   if (!file) return [];
   let text: string;
   try {
@@ -153,10 +156,12 @@ export async function loadPinned(file: string | undefined) {
     return invalid();
   }
   return Promise.all(
-    parsePinnedClients(text).map(async (c) => ({
-      client: c,
-      state: await check(c),
-    })),
+    parsePinnedClients(text)
+      .filter((c) => target === undefined || c.target === target)
+      .map(async (c) => ({
+        client: c,
+        state: await check(c),
+      })),
   );
 }
 /** Read-only owner view: never launches, never reads a credential. */

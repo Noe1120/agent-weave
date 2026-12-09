@@ -93,7 +93,20 @@ test("one DSH task reads the granted task once through the real bridge and close
   const { f, temp, bridge, run } = await setup(t);
   const changes = () => f.s.db.prepare("select total_changes() n").get()!.n;
   const before = changes();
-  const { report, reply } = await run("success");
+  // A forgotten close deadline keeps the standalone runner alive after a successful turn.
+  const setTimer = t.mock.method(globalThis, "setTimeout");
+  const clearTimer = t.mock.method(globalThis, "clearTimeout");
+  const closeMs = 10001;
+  const { report, reply } = await run("success", { closeMs });
+  const deadlines = setTimer.mock.calls.filter(
+    (call) => call.arguments[1] === closeMs,
+  );
+  assert.ok(deadlines.length > 0);
+  for (const { result } of deadlines)
+    assert.ok(
+      clearTimer.mock.calls.some((call) => call.arguments[0] === result),
+      "close deadline survived the task",
+    );
   assert.equal(report.outcome, "PASS", JSON.stringify(report));
   assert.deepEqual(report.requests, [
     "initialize",
@@ -145,6 +158,19 @@ for (const [mode, fault, state] of [
     assert.ok(report.permissions_allowed <= 1);
     assert.equal(report.exit.observed, true);
   });
+
+test("a stalled bridge drain reaches the close deadline and ends the owned host", async (t) => {
+  const { run } = await setup(t);
+  const { report } = await run("success", {
+    beforeEof: () => new Promise<void>(() => {}),
+    closeMs: 200,
+  });
+  assert.equal(report.fault, "DSH_EOF_TIMEOUT");
+  assert.equal(report.stdin_eof, true);
+  assert.equal(report.exit.forced, true);
+  assert.equal(report.exit.observed, true);
+  assert.equal(report.outcome, "FAILED");
+});
 
 test("revoked approval closes the new session before its first prompt", async (t) => {
   const { run } = await setup(t);

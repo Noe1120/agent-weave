@@ -12,7 +12,7 @@ public partial class MembersWindow : Window
     readonly Func<IWorkspaceApi> api;
     readonly Func<Task> reconnect;
     PinnedClient[] clients = [];
-    Connection[]? connections;
+    ILookup<string, Connection>? connections;
     bool busy;
     public MembersWindow(Window owner, string project, Func<IWorkspaceApi> api, Func<Task> reconnect) { InitializeComponent(); Owner = owner; this.project = project; this.api = api; this.reconnect = reconnect; Closing += (_, e) => { if (busy) e.Cancel = true; }; }
     async Task Run(Func<Task> action) { if (busy) return; busy = true; Feedback.Text = ""; try { await action(); } catch (Exception ex) { Feedback.Text = FormWindow.Explain(ex); } finally { busy = false; } }
@@ -21,15 +21,18 @@ public partial class MembersWindow : Window
         var selected = (MemberList.SelectedItem as Member)?.Id; var snapshot = await api().GetAsync<ProjectSnapshot>("projects/" + project);
         // Connection state is a read-only owner view; if it cannot be read, members still show.
         connections = null;
-        try { connections = await api().GetAsync<Connection[]>("projects/" + project + "/connections"); }
+        try { connections = (await api().GetAsync<Connection[]>("projects/" + project + "/connections")).ToLookup(c => c.MemberId); }
         catch (ApiException ex) { Feedback.Text = ex.UserMessage; }
-        var members = snapshot.Members.Select(m => m with { ConnectionLine = connections is null ? "连接状态未知" : ConnectionStatus.For(m, connections) }).ToArray();
+        var members = snapshot.Members.Select(m => m with { ConnectionLine = connections is null ? "连接状态未知" : ConnectionStatus.For(m, connections[m.Id]) }).ToArray();
         // The pinned-install check hashes client binaries; a failure must not hide the members.
         try { clients = await api().GetAsync<PinnedClient[]>("clients"); ClientError.Text = ""; }
         catch (ApiException ex) { clients = []; ClientError.Text = ex.Code == "CLIENTS_CONFIG_INVALID" ? "本机客户端清单格式不对，已忽略。" : ex.UserMessage; }
         ClientList.ItemsSource = clients; ClientSection.Visibility = clients.Length == 0 && ClientError.Text == "" ? Visibility.Collapsed : Visibility.Visible;
-        snapshot = snapshot with { Members = members };
-        MemberList.ItemsSource = snapshot.Members; MemberList.SelectedItem = snapshot.Members.FirstOrDefault(x => x.Id == selected); Empty.Visibility = snapshot.Members.Length == 0 ? Visibility.Visible : Visibility.Collapsed; SelectionChanged(MemberList, null!); }
+        MemberList.ItemsSource = members;
+        MemberList.SelectedItem = members.FirstOrDefault(x => x.Id == selected);
+        Empty.Visibility = members.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SelectionChanged(MemberList, null!);
+    }
     async Task Saved() { try { await Load(); } catch (Exception ex) { Feedback.Text = "已保存，但刷新失败。\n" + FormWindow.Explain(ex); } }
     async void OnLoaded(object sender, RoutedEventArgs e) => await Run(Load);
     async void RefreshClick(object sender, RoutedEventArgs e) => await Run(Load);
@@ -39,7 +42,7 @@ public partial class MembersWindow : Window
     {
         var m = MemberList.SelectedItem as Member;
         EditButton.IsEnabled = StateButton.IsEnabled = m is not null;
-        var current = m is null || connections is null ? null : ConnectionStatus.Current(m, connections);
+        var current = m is null || connections is null ? null : ConnectionStatus.Current(m, connections[m.Id]);
         InviteButton.Content = current is null ? "邀请连接" : "重新邀请";
         InviteButton.IsEnabled = connections is not null && m?.State == "active" && clients.Any(c => c.Target == m.Client && c.Ready);
         InviteButton.ToolTip = InviteButton.IsEnabled ? null : "需要启用中的成员和与本机一致的固定客户端。";
@@ -49,7 +52,7 @@ public partial class MembersWindow : Window
     async void InviteClick(object sender, RoutedEventArgs e)
     {
         if (MemberList.SelectedItem is not Member member || connections is null) return;
-        var current = ConnectionStatus.Current(member, connections);
+        var current = ConnectionStatus.Current(member, connections[member.Id]);
         var prompt = "为「" + member.Name + "」生成一次性邀请码？10 分钟内有效，只能兑换一次。";
         if (current?.State is "pending" or "registered") prompt += "\n原连接及其任务授权会立即失效。";
         if (MessageBox.Show(this, prompt, "邀请连接", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
@@ -83,7 +86,7 @@ public partial class MembersWindow : Window
     }
     async void RevokeClick(object sender, RoutedEventArgs e)
     {
-        if (MemberList.SelectedItem is not Member member || connections is null || ConnectionStatus.Current(member, connections) is not { } current) return;
+        if (MemberList.SelectedItem is not Member member || connections is null || ConnectionStatus.Current(member, connections[member.Id]) is not { } current) return;
         if (MessageBox.Show(this, $"撤销「{member.Name}」的连接？该连接现有的任务授权立即失效，需要重新邀请。", "撤销连接", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
         await Run(async () => {
             var payload = new { project_id = project, connection_id = current.ConnectionId, expected_revision = current.Revision, action_id = Guid.NewGuid().ToString() };

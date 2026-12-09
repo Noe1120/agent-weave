@@ -33,7 +33,8 @@ interface Prepared {
   runtime: string;
   scope: string;
   token: string;
-  readGrant: string;
+  grant: string;
+  run: string;
   assembly: Assembly;
   connection?: { id: string; token: string };
   started: boolean;
@@ -109,6 +110,7 @@ export class DesktopExecution {
     }
   }
   progress(owner: string) {
+    if (!this.prepared) return this.view(owner);
     const changes = () =>
       Number(this.w.store.db.prepare("SELECT total_changes() n").get()!.n);
     const before = changes();
@@ -154,13 +156,11 @@ export class DesktopExecution {
         task = q.task_id as string;
       const draft = this.w.store.db
         .prepare(
-          "SELECT d.assignee_id member, d.title, d.description, d.state, m.client, m.state member_state FROM workspace_drafts d LEFT JOIN workspace_members m ON m.id=d.assignee_id WHERE d.id=? AND d.project_id=?",
+          "SELECT d.assignee_id member, d.state, m.client, m.state member_state FROM workspace_drafts d LEFT JOIN workspace_members m ON m.id=d.assignee_id WHERE d.id=? AND d.project_id=?",
         )
         .get(task, project) as
         | {
             member: string | null;
-            title: string;
-            description: string;
             state: string;
             client: string | null;
             member_state: string | null;
@@ -171,13 +171,12 @@ export class DesktopExecution {
         reject(409, "TASK_NEEDS_ACTIVE_ASSIGNEE");
       if (draft.client !== "codex" && draft.client !== "deepseek_harness")
         reject(409, "CLIENT_NOT_SUPPORTED");
-      const pins = await loadPinned(this.clientsFile);
-      const pin = pins.find((x) => x.client.target === draft.client);
+      const [pin] = await loadPinned(this.clientsFile, draft.client);
       if (!pin) reject(409, "CLIENT_NOT_PINNED");
       if (pin.state !== "pinned_match") reject(409, "CLIENT_PIN_MISMATCH");
       if (draft.client === "deepseek_harness" && !this.dshHost)
         reject(409, "DSH_HOST_NOT_CONFIGURED");
-      const ids = this.provision(project, draft.member, task, draft);
+      const ids = this.provision(project, draft.member, task);
       const dataRoot = join(this.root, ids.runtime);
       const facts: Prepared["facts"] = {
         launches: 0,
@@ -296,12 +295,7 @@ export class DesktopExecution {
    * one active run, a policy and a grant scoped to this runtime, its scope and
    * this one task. It never reaches the client; the bridge holds only the gate.
    */
-  private provision(
-    project: string,
-    member: string,
-    task: string,
-    draft: { title: string; description: string },
-  ) {
+  private provision(project: string, member: string, task: string) {
     const s = this.w.store,
       runtime = randomUUID(),
       scope = randomUUID(),
@@ -385,7 +379,6 @@ export class DesktopExecution {
         dependencies: [task, acceptance],
         data: { task_ids: [task], evidence_ids: [] },
       });
-      void draft;
       return {
         runtime,
         scope,
@@ -393,12 +386,11 @@ export class DesktopExecution {
         readGrant,
         run,
         grant,
-        policy,
         acceptance,
       };
     });
   }
-  private retire(ids: { run: string; grant: string; policy: string }) {
+  private retire(ids: { run: string; grant: string }) {
     const s = this.w.store;
     s.transaction(() => {
       const g = s.getGrant(ids.grant);
@@ -563,13 +555,7 @@ export class DesktopExecution {
       try {
         await p.assembly.close();
       } finally {
-        const grant = this.w.store.grantForToken(p.token);
-        if (grant)
-          this.retire({
-            run: grant.run_id,
-            grant: grant.id,
-            policy: grant.policy_id,
-          });
+        this.retire(p);
       }
     })();
     return p.closing;

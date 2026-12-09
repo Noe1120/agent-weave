@@ -64,8 +64,8 @@ export function runDshTask(
     mcpServer: DshMcpServer;
     instruction: string;
     allowTool: (title: string, rawInput: unknown) => boolean;
-    /** Trusted platform drain (bridge seal) before stdin EOF; bounded by closeMs. */
     beforePrompt?: () => void;
+    /** Trusted platform drain (bridge seal) before stdin EOF; bounded by closeMs. */
     beforeEof?: () => Promise<void>;
     softContextTokens?: number;
     requestMs?: number;
@@ -162,22 +162,23 @@ export function runDshTask(
       if (closing || ended) return;
       closing = true;
       clearTimeout(requestTimer);
-      const drain = options.beforeEof
-        ? Promise.race([
-            options.beforeEof().catch(() => {
-              report.fault ??= "DSH_BRIDGE_DRAIN";
-            }),
-            new Promise((r) => setTimeout(r, closeMs)),
-          ])
-        : Promise.resolve();
-      void drain.then(() => {
-        if (ended) return;
+      const endInput = () => {
+        if (ended || report.stdin_eof) return;
         report.stdin_eof = true;
         child.stdin.end();
-      });
+      };
+      if (options.beforeEof) {
+        void options
+          .beforeEof()
+          .catch(() => {
+            report.fault ??= "DSH_BRIDGE_DRAIN";
+          })
+          .finally(endInput);
+      } else endInput();
       closeTimer = setTimeout(() => {
         if (ended) return;
         report.fault ??= "DSH_EOF_TIMEOUT";
+        endInput();
         if (!rootExit.observed) {
           report.exit.forced = true;
           // Only this owned handle; never a saved PID or the user's Desktop.
