@@ -1,3 +1,4 @@
+import { loadPinned } from "./pinned-clients.ts";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { canonical, nextRevision, type Resource } from "./domain.ts";
 import { fingerprint, revision, uuid } from "./adapter-contract.ts";
@@ -123,6 +124,51 @@ export class ConnectionRegistry {
       runtime_state: "not_connected",
       qualification: "UNVERIFIED",
     };
+  }
+  /** Registration only. Resolve the pinned installation on the service, with no task or launcher. */
+  async invitePinned(
+    owner: string,
+    csrf: string,
+    operation: "invite" | "reinvite",
+    value: unknown,
+  ) {
+    this.w.auth.authorize(owner, csrf);
+    const identity =
+      operation === "invite"
+        ? ["member_id"]
+        : ["connection_id", "expected_revision"];
+    const q = fields(value, [
+      "project_id",
+      "expected_member_revision",
+      "action_id",
+      "use_pinned_installation",
+      ...identity,
+    ]);
+    if (q.use_pinned_installation !== true || !uuid(q.project_id))
+      reject(400, "INVALID_REQUEST");
+    const prior =
+      operation === "reinvite" && uuid(q.connection_id)
+        ? this.load(q.connection_id)
+        : undefined;
+    const memberId =
+      operation === "invite" ? q.member_id : prior?.data.member_id;
+    if (!uuid(memberId) || (prior && prior.project_id !== q.project_id))
+      reject(404, "NOT_FOUND_OR_DENIED");
+    const member = this.member(q.project_id, memberId);
+    if (!member) reject(404, "NOT_FOUND_OR_DENIED");
+    const pin = (await loadPinned(this.w.clientsFile)).find(
+      (row) => row.client.target === member.client,
+    );
+    if (!pin) reject(409, "CLIENT_NOT_PINNED");
+    if (pin.state !== "pinned_match") reject(409, "CLIENT_PIN_MISMATCH");
+    const { use_pinned_installation: _, ...request } = q;
+    // A member registration can never be consumed as an execution launcher's fingerprint.
+    return this[operation](owner, csrf, {
+      ...request,
+      configuration_fingerprint: digest(
+        canonical({ purpose: "member-registration/1", pin: pin.client }),
+      ),
+    });
   }
   invite(owner: string, csrf: string, value: unknown) {
     this.w.auth.authorize(owner, csrf);

@@ -65,6 +65,7 @@ export function runDshTask(
     instruction: string;
     allowTool: (title: string, rawInput: unknown) => boolean;
     /** Trusted platform drain (bridge seal) before stdin EOF; bounded by closeMs. */
+    beforePrompt?: () => void;
     beforeEof?: () => Promise<void>;
     softContextTokens?: number;
     requestMs?: number;
@@ -208,6 +209,14 @@ export function runDshTask(
     }
     function send(id: 1 | 2 | 3 | 4) {
       if (closing || ended) return;
+      if (id === 3 && options.beforePrompt) {
+        try {
+          options.beforePrompt();
+        } catch {
+          fail("DSH_AUTHORIZATION_CHANGED");
+          return;
+        }
+      }
       const method = methods[id - 1]!;
       const params =
         id === 1

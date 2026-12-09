@@ -69,7 +69,7 @@ public sealed record TaskAuthorization(string RuntimeId, string TaskId, string C
 }
 public sealed record ExecutionReads(bool Activated, int Reads, int Denied);
 /// <summary>The one prepared execution, if any. Carries ids and a fingerprint, never a token.</summary>
-public sealed record ExecutionView(string State, string? ProjectId, string? TaskId, string? MemberId, string? RuntimeId, string? ConfigurationFingerprint, string? Route, string? Model, string? ConnectionId, ExecutionReads? Reads, TaskAuthorization? Receipt)
+public sealed record ExecutionView(string State, string? ProjectId, string? TaskId, string? MemberId, string? RuntimeId, string? ConfigurationFingerprint, string? Route, string? Model, string? ConnectionId, ExecutionReads? Reads, TaskAuthorization? Receipt, string? ReportPath = null, string? Target = null)
 {
     public bool Idle => State == "idle";
     public bool Prepared => State == "prepared";
@@ -101,17 +101,20 @@ public sealed record PinnedClient(string Target, string ClientVersion, string? R
 }
 /// <summary>Owner view of one connection registration. Never carries a credential.</summary>
 public sealed record Connection(string ConnectionId, string ProjectId, string MemberId, string Target, string Revision, string State, string Reason, string? ReplacesConnectionId, string? ReplacedByConnectionId, string ConfigurationFingerprint, string CreatedAt, string ExpiresAt, string InvitationExpiresAt, string RuntimeState, string Qualification);
+public sealed record MemberInvitation(string InvitationToken, DateTimeOffset InvitationExpiresAt);
 public static class ConnectionStatus
 {
     /// <summary>
     /// The member's connection line. A registration is not a live session, so
     /// "registered" never reads as connected; replaced entries are history.
     /// </summary>
+    public static Connection? Current(Member member, IEnumerable<Connection> all) =>
+        all.Where(c => c.MemberId == member.Id && c.ProjectId == member.ProjectId && c.ReplacedByConnectionId is null)
+            .OrderByDescending(c => c.CreatedAt, StringComparer.Ordinal).FirstOrDefault();
     public static string For(Member member, IEnumerable<Connection> all)
     {
         if (member.State != "active") return "已停用";
-        var current = all.Where(c => c.MemberId == member.Id && c.ReplacedByConnectionId is null)
-            .OrderByDescending(c => c.CreatedAt, StringComparer.Ordinal).FirstOrDefault();
+        var current = Current(member, all);
         return current?.State switch
         {
             null => "未邀请",

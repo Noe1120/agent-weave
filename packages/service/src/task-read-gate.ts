@@ -13,6 +13,7 @@ export async function openTaskReadGate(
   core: CoreService,
   project: string,
   task: string,
+  maxReads = Infinity,
 ) {
   const entryToken = randomBytes(32).toString("base64url"),
     entry = Buffer.from("Bearer " + entryToken),
@@ -33,6 +34,7 @@ export async function openTaskReadGate(
     if (
       closed ||
       !grant ||
+      reads >= maxReads ||
       req.url !== path ||
       req.method !== "GET" ||
       req.headers.host !== host ||

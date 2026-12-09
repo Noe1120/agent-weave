@@ -26,3 +26,14 @@ test("native shell uses WPF with accessible project, conversation and task contr
     );
   assert.doesNotMatch(xaml, /WebBrowser|WebView|Frame\s+Source/);
 });
+
+test("member window provides a separate invitation and confirmed revocation", () => {
+  const xaml = readFileSync("packages/desktop/MembersWindow.xaml", "utf8");
+  const code = readFileSync("packages/desktop/MembersWindow.xaml.cs", "utf8");
+  for (const action of ["InviteClick", "RevokeClick"])
+    assert.ok(xaml.includes('Click="' + action + '"'));
+  assert.match(code, /现有的任务授权立即失效，需要重新邀请/);
+  assert.match(code, /MessageBoxResult.Cancel/);
+  assert.match(code, /connections\/revoke/);
+  assert.match(code, /Clipboard.SetText/);
+});

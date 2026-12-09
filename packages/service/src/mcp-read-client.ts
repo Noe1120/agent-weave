@@ -4,7 +4,7 @@ import { validateCore, validateResource } from "../../contracts/src/index.ts";
 
 interface Config {
   version: 1;
-  target: "claude_desktop" | "codex";
+  target: "claude_desktop" | "codex" | "deepseek_harness";
   service_origin: string;
   project_id: string;
   token: string;
@@ -18,7 +18,11 @@ interface Config {
   };
 }
 /** Each original client keeps its own configuration and evidence, never a shared identity. */
-export const mcpTargets = ["claude_desktop", "codex"] as const;
+export const mcpTargets = [
+  "claude_desktop",
+  "codex",
+  "deepseek_harness",
+] as const;
 function record(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
@@ -62,6 +66,10 @@ export class McpReadClient {
       !/^[A-Za-z0-9_-]{43}$/.test(config.token) ||
       !ids(config.task_ids) ||
       !ids(config.execution_ids) ||
+      (config.target === "deepseek_harness" &&
+        (config.task_ids.length !== 1 ||
+          config.execution_ids.length !== 0 ||
+          config.allow_message_poll !== false)) ||
       typeof config.allow_message_poll !== "boolean" ||
       !record(config.egress) ||
       !keys(config.egress, [
@@ -112,13 +120,18 @@ export class McpReadClient {
         "Read a task in this connector's fixed synthetic acceptance scope.",
         schema({ task_id: { type: "string", format: "uuid" } }, ["task_id"]),
       ),
-      tool(
-        "project_progress",
-        "Read persisted plan progress; never prompt, resume or interrupt an agent.",
-        schema({ plan_execution_id: { type: "string", format: "uuid" } }, [
-          "plan_execution_id",
-        ]),
-      ),
+      ...(this.target === "deepseek_harness"
+        ? []
+        : [
+            tool(
+              "project_progress",
+              "Read persisted plan progress; never prompt, resume or interrupt an agent.",
+              schema(
+                { plan_execution_id: { type: "string", format: "uuid" } },
+                ["plan_execution_id"],
+              ),
+            ),
+          ]),
       ...(this.config.allow_message_poll
         ? [
             tool(

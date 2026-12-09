@@ -69,6 +69,7 @@ Test("member connection line never presents a registration as online", () =>
     Member M(string id, string state = "active") => new(id, "p", "codex", "Codex", "", state, "1", "", "not_connected");
     Connection C(string member, string state, string reason, string created, string? replacedBy = null) =>
         new(Guid.NewGuid().ToString(), "p", member, "codex", "1", state, reason, null, replacedBy, new string('a', 64), created, "", "", "not_connected", "UNVERIFIED");
+    Check(ConnectionStatus.Current(M("a"), [C("a", "pending", "INVITATION_PENDING", "1") with { ProjectId="other" }]) is null, "Cross-project invitation selected");
     Check(ConnectionStatus.For(M("a"), []) == "未邀请", "No registration");
     Check(ConnectionStatus.For(M("a"), [C("a", "pending", "INVITATION_PENDING", "1")]) == "已邀请，待兑换", "Pending invite");
     Check(ConnectionStatus.For(M("a"), [C("a", "registered", "REGISTERED_NOT_CONNECTED", "1")]) == "已登记，未在线", "Registered is not online");
@@ -104,6 +105,7 @@ Test("execution view steps go prepare, invite, run and never skip a step", () =>
     ExecutionView V(string json) => JsonSerializer.Deserialize<ExecutionView>(json, ApiClient.Json)!;
     var idle = V("""{"state":"idle"}""");
     Check(idle.Idle && idle.Step == "", "Idle");
+    Check(V("""{"state":"idle","report_path":"release-report.json"}""").ReportPath == "release-report.json", "Release report location lost");
     var prepared = V("""{"state":"prepared","project_id":"p","task_id":"t","member_id":"m","runtime_id":"r","configuration_fingerprint":"abcdef0123456789","route":"x","model":"m","connection_id":null,"reads":{"activated":false,"reads":0,"denied":0},"receipt":null}""");
     Check(prepared.Prepared && prepared.Step == "已准备，下一步：邀请连接", "Needs invite");
     var connected = prepared with { ConnectionId = "c" };
@@ -232,7 +234,7 @@ Test("desktop child receives only its required environment, not ambient secrets"
 {
     var dir = Path.Combine(Path.GetTempPath(), "team-native-env-" + Guid.NewGuid()); Directory.CreateDirectory(dir); var entry = Path.Combine(dir, "entry.mjs");
     var service = new Uri((Environment.GetEnvironmentVariable("TEAM_TEST_ENTRY") ?? Path.Combine(root, "dist/packages/service/src/desktop-entry.js"))).AbsoluteUri;
-    await File.WriteAllTextAsync(entry, "if(process.env.TEAM_SYNTHETIC_SECRET){console.error('environment leaked');process.exit(1)}await import(" + JsonSerializer.Serialize(service) + ");");
+    await File.WriteAllTextAsync(entry, "if(!process.env.USERPROFILE){console.error('missing profile directory');process.exit(1)}if(process.env.TEAM_SYNTHETIC_SECRET){console.error('environment leaked');process.exit(1)}await import(" + JsonSerializer.Serialize(service) + ");");
     var previous = Environment.GetEnvironmentVariable("TEAM_SYNTHETIC_SECRET"); Environment.SetEnvironmentVariable("TEAM_SYNTHETIC_SECRET", "synthetic-only");
     try { await using var host = await ServiceHost.StartAsync(Environment.GetEnvironmentVariable("TEAM_TEST_NODE") ?? @"D:\新建文件夹\node.exe", entry, Path.Combine(dir, "core.sqlite")); Check(host.IsRunning, "Owned service did not start"); }
     finally { Environment.SetEnvironmentVariable("TEAM_SYNTHETIC_SECRET", previous); Directory.Delete(dir, true); }

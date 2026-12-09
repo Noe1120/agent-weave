@@ -110,11 +110,21 @@ export async function handleWorkspace(
           : "revoke";
       result(
         res,
-        connections[operation](
-          token,
-          typeof csrf === "string" ? csrf : "",
-          body,
-        ),
+        operation !== "revoke" &&
+          body &&
+          typeof body === "object" &&
+          "use_pinned_installation" in body
+          ? await connections.invitePinned(
+              token,
+              typeof csrf === "string" ? csrf : "",
+              operation,
+              body,
+            )
+          : connections[operation](
+              token,
+              typeof csrf === "string" ? csrf : "",
+              body,
+            ),
       );
       return true;
     }
@@ -174,7 +184,7 @@ export async function handleWorkspace(
   w.auth.authorize(token);
   if (path === "/v1/console/execution") {
     if (!w.execution) reject(404, "NOT_FOUND_OR_DENIED");
-    result(res, w.execution.view(token));
+    result(res, w.execution.progress(token));
     return true;
   }
   if (path === "/v1/console/clients") {

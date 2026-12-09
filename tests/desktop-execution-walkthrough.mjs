@@ -1,10 +1,17 @@
 // Compiled desktop execution path with the repository's relay host, never a vendor client:
 // owner creates project/member/task over HTTP -> prepare (no launch) -> invite ->
 // approve-and-run once -> bridge reads the task -> receipt -> second run refused -> release.
+import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
 import { tempWorkspace } from "./temp.ts";
 import { fixtureRelayLauncher } from "./owner-codex-task-support.mjs";
 import { Store } from "../dist/packages/service/src/store.js";
@@ -45,6 +52,13 @@ let launcherFacts;
 const execution = new DesktopExecution(w, {
   root: join(temp.directory, "execution"),
   clientsFile: w.clientsFile,
+  dshHost: (cwd) =>
+    spawn(process.execPath, [resolve("tests/fixtures/dsh-acp-task-host.mjs")], {
+      cwd,
+      env: { SystemRoot: process.env.SystemRoot },
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    }),
   launcher: (bridge, dataRoot) => {
     const built = fixtureRelayLauncher(bridge, {
       clientData: dataRoot,
@@ -182,10 +196,45 @@ try {
     .data;
   assert.equal(listed[0].task_id, task.id);
   assert.equal(listed[0].execution.turn_state, "completed");
-  assert.equal(
-    (await call("execution/release", { runtime_id: runtime })).body.data.state,
-    "idle",
+  const released = (await call("execution/release", { runtime_id: runtime }))
+    .body.data;
+  assert.equal(released.state, "idle");
+  const saved = JSON.parse(
+    readFileSync(
+      join(temp.directory, "execution", runtime, "release-report.json"),
+      "utf8",
+    ),
   );
+  assert.equal(saved.release_completed, true);
+  assert.equal(saved.launch_attempts_after_prepare, 0);
+  assert.equal(saved.launch_attempts, 1);
+  assert.equal(saved.task_reads, 1);
+  assert.equal(saved.turns, 1);
+  assert.equal(saved.rejected_repeat_runs, 1);
+  assert.ok(saved.progress_queries >= 50);
+  assert.equal(saved.progress_writes, 0);
+  assert.equal(saved.receipt.turn_state, "completed");
+  assert.equal(saved.exit_observed, true);
+  assert.equal(saved.exit_code, 0);
+  assert.equal(saved.forced_exit, false);
+  assert.equal(saved.reply_matches, true);
+  assert.equal(saved.residual_config_files, 0);
+  assert.equal(saved.original_processes_unchanged, "UNKNOWN");
+  assert.equal(saved.source_config_unchanged, "UNKNOWN");
+  assert.deepEqual(released.report, saved);
+  const serialized = JSON.stringify(saved);
+  for (const forbidden of [
+    launcherFacts.relay_secret,
+    view.configuration_fingerprint,
+    view.route,
+    view.model,
+    task.id,
+    install,
+    "draft",
+    cookie,
+    csrf,
+  ])
+    assert.ok(!serialized.includes(forbidden));
   assert.equal((await call("execution")).body.data.state, "idle");
   assert.equal(launcherFacts.launches, 1);
   assert.equal(existsSync(launcherFacts.home_config), false);
@@ -196,6 +245,145 @@ try {
       (n) => !existsSync(join(bridgeRoot, n, "bridge.json")),
     ),
   );
+  const dsh = await cmd("add_member", {
+    project_id: project.id,
+    client: "deepseek_harness",
+    name: "DSH",
+    role: "开发",
+  });
+  const dshTask = await cmd("create_draft", {
+    project_id: project.id,
+    title: "DSH 只读",
+    description: "",
+    acceptance: "",
+    assignee_id: dsh.id,
+  });
+  mkdirSync(join(install, "resources"));
+  for (const file of ["DeepSeek Harness.exe", "resources/app.asar"])
+    writeFileSync(join(install, file), "synthetic pinned binary");
+  writeFileSync(
+    w.clientsFile,
+    JSON.stringify({
+      version: 1,
+      clients: [
+        {
+          target: "deepseek_harness",
+          client_version: "fixture-1",
+          installation_root: install,
+          files: ["DeepSeek Harness.exe", "resources/app.asar"].map((path) => ({
+            path,
+            sha256: good,
+          })),
+          route: view.route,
+          model: "offline-fixture",
+        },
+      ],
+    }),
+  );
+  const preparedDsh = await prepare(dshTask.id);
+  assert.equal(preparedDsh.status, 200, JSON.stringify(preparedDsh.body));
+  const dshId = { runtime_id: preparedDsh.body.data.runtime_id };
+  assert.equal(preparedDsh.body.data.target, "deepseek_harness");
+  const runDsh = () => call("execution/run", { ...dshId, soft_tokens: 30000 });
+  assert.equal((await runDsh()).body.code, "CONNECTION_REQUIRED");
+  assert.equal((await call("execution/invite", dshId)).status, 200);
+  await call("execution");
+  const dshRan = await runDsh();
+  assert.equal(dshRan.status, 200, JSON.stringify(dshRan.body));
+  assert.equal((await runDsh()).body.code, "EXECUTION_ALREADY_STARTED");
+  const dshDone = (await call("execution/release", dshId)).body.data.report;
+  assert.equal(dshDone.launch_attempts_after_prepare, 0);
+  assert.equal(dshDone.launch_attempts, 1);
+  assert.equal(dshDone.task_reads, 1);
+  assert.equal(dshDone.progress_writes, 0);
+  assert.equal(dshDone.turns, 1);
+  assert.equal(dshDone.rejected_repeat_runs, 1);
+  assert.equal(dshDone.receipt.decision, "consumed");
+  assert.equal(dshDone.receipt.turn_state, "completed");
+  assert.equal(dshDone.receipt.tokens, "UNKNOWN");
+  assert.equal(dshDone.reply_matches, true);
+  assert.equal(dshDone.exit_observed, true);
+  assert.equal(dshDone.residual_config_files, 0);
+  report.dsh = dshDone;
+  const unused = await cmd("create_draft", {
+    project_id: project.id,
+    title: "未执行",
+    description: "",
+    acceptance: "",
+    assignee_id: dsh.id,
+  });
+  const unusedPrep = (await prepare(unused.id)).body.data;
+  const unusedReport = (
+    await call("execution/release", { runtime_id: unusedPrep.runtime_id })
+  ).body.data.report;
+  assert.equal(unusedReport.receipt.decision, "none");
+  assert.equal(unusedReport.launch_attempts, 0);
+  for (const key of ["exit_observed", "reply_matches", "progress_writes"])
+    assert.equal(unusedReport[key], "UNKNOWN");
+  const memberInvite = await cmd("add_member", {
+    project_id: project.id,
+    name: "登记演练",
+    role: "审阅",
+    client: "deepseek_harness",
+  });
+  const listMember = async () =>
+    (await call("projects/" + project.id + "/connections")).body.data.find(
+      (c) => c.member_id === memberInvite.id && !c.replaced_by_connection_id,
+    );
+  const invitedMember = await call("connections/invite", {
+    project_id: project.id,
+    member_id: memberInvite.id,
+    use_pinned_installation: true,
+    expected_member_revision: memberInvite.revision,
+    action_id: randomUUID(),
+  });
+  assert.equal(
+    invitedMember.status,
+    200,
+    JSON.stringify(invitedMember.body.code),
+  );
+  const invitation = invitedMember.body.data;
+  assert.ok(invitation.invitation_token);
+  assert.equal((await listMember()).state, "pending");
+  const replacement = (
+    await call("connections/reinvite", {
+      project_id: project.id,
+      connection_id: invitation.connection_id,
+      use_pinned_installation: true,
+      expected_member_revision: memberInvite.revision,
+      expected_revision: invitation.revision,
+      action_id: randomUUID(),
+    })
+  ).body.data;
+  assert.equal((await listMember()).connection_id, replacement.connection_id);
+  assert.equal(
+    (
+      await call("connections/revoke", {
+        project_id: project.id,
+        connection_id: replacement.connection_id,
+        expected_revision: replacement.revision,
+        action_id: randomUUID(),
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await listMember()).state, "revoked");
+  for (const obsolete of [invitation, replacement]) {
+    const redeem = await fetch(origin + "/v1/connections/redeem", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + obsolete.invitation_token,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        connection_id: obsolete.connection_id,
+        action_id: randomUUID(),
+        configuration_fingerprint: obsolete.configuration_fingerprint,
+      }),
+    });
+    assert.equal(redeem.status, 401);
+  }
+  report.member_invite_reinvite_revoke = true;
   report.native_clients_started = 0;
   report.model_calls = 0;
   console.log(JSON.stringify(report, null, 2));

@@ -4,6 +4,10 @@
    <StackPanel Orientation="Horizontal"><Button Content="添加成员" Style="{StaticResource PrimaryButton}" Click="AddClick" AutomationProperties.AutomationId="AddMember"/><Button x:Name="EditButton" Content="编辑" IsEnabled="False" Click="EditClick" AutomationProperties.AutomationId="EditMember"/><Button x:Name="StateButton" Content="停用" IsEnabled="False" Click="StateClick" AutomationProperties.AutomationId="ToggleMember"/></StackPanel>
    <Button Content="&#xE72C;" Style="{StaticResource IconButton}" HorizontalAlignment="Right" Click="RefreshClick" ToolTip="刷新" AutomationProperties.Name="刷新" AutomationProperties.AutomationId="RefreshMembers"/>
   </Grid>
+  <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,12,0,0">
+    <Button x:Name="InviteButton" Content="邀请连接" IsEnabled="False" Click="InviteClick" AutomationProperties.AutomationId="InviteMemberConnection"/>
+    <Button x:Name="RevokeButton" Content="撤销连接" IsEnabled="False" Click="RevokeClick" AutomationProperties.AutomationId="RevokeMemberConnection"/>
+  </StackPanel>
   <TextBlock x:Name="Feedback" DockPanel.Dock="Bottom" Foreground="#92382D" Margin="0,12,0,0" AutomationProperties.LiveSetting="Assertive" AutomationProperties.AutomationId="MemberError"/>
   <Border x:Name="ClientSection" DockPanel.Dock="Bottom" Visibility="Collapsed" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,12,0,0">
    <StackPanel>

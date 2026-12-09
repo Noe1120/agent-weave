@@ -14,13 +14,21 @@ export interface TaskProfile {
 interface Approval extends TaskProfile {
   runtime_id: string;
   connection_id: string;
-  target: "codex";
+  target: "codex" | "deepseek_harness";
   configuration_fingerprint: string;
   soft_tokens: number;
   expires_at: string;
 }
+export interface DshReceipt {
+  state: "closed" | "failed" | "unknown";
+  turn_state: "completed" | "failed" | "unknown";
+  tokens: null;
+  exit_observed: boolean;
+  fault: string | null;
+}
 interface RecordData {
   instance_id?: string;
+  dsh_execution?: DshReceipt;
   request: Approval;
   state: "approved" | "consumed" | "revoked";
   task_revision: string;
@@ -54,6 +62,7 @@ export class OwnerTaskAuthorizations {
     member: string,
     fp: string,
     profile: TaskProfile | undefined,
+    target: Approval["target"] = "codex",
   ) {
     const r = this.load(runtime);
     if (
@@ -65,6 +74,7 @@ export class OwnerTaskAuthorizations {
       reject(404, "NOT_FOUND_OR_DENIED");
     const q = r.data.request;
     if (
+      q.target !== target ||
       q.configuration_fingerprint !== fp ||
       q.project_id !== profile.project_id ||
       q.task_id !== profile.task_id ||
@@ -79,6 +89,19 @@ export class OwnerTaskAuthorizations {
     r.revision = nextRevision(r.revision);
     this.w.store.putResource(r);
     return q;
+  }
+  finishDsh(runtime: string, instance: string, execution: DshReceipt) {
+    const r = this.load(runtime);
+    if (
+      !r ||
+      r.data.request.target !== "deepseek_harness" ||
+      r.data.instance_id !== instance ||
+      r.data.dsh_execution
+    )
+      reject(409, "INVALID_RECEIPT");
+    r.data.dsh_execution = execution;
+    r.revision = nextRevision(r.revision);
+    this.w.store.putResource(r);
   }
   active(runtime: string) {
     const r = this.load(runtime);
@@ -122,6 +145,21 @@ export class OwnerTaskAuthorizations {
     this.w.auth.authorize(owner);
     const r = this.load(runtime);
     if (!r || r.project_id !== project) reject(404, "NOT_FOUND_OR_DENIED");
+    if (r.data.request.target === "deepseek_harness")
+      return {
+        ...this.view(r),
+        execution:
+          r.data.dsh_execution ??
+          (r.data.instance_id
+            ? {
+                state: "unknown",
+                turn_state: "unknown",
+                tokens: null,
+                exit_observed: false,
+                fault: null,
+              }
+            : null),
+      };
     const row = r.data.instance_id
       ? this.w.store.getResource<CodexRuntimeData>(runtime)
       : undefined;
@@ -170,7 +208,7 @@ export class OwnerTaskAuthorizations {
       !uuid(q.connection_id) ||
       !uuid(q.project_id) ||
       !uuid(q.task_id) ||
-      q.target !== "codex" ||
+      (q.target !== "codex" && q.target !== "deepseek_harness") ||
       !fingerprint(q.configuration_fingerprint) ||
       typeof q.soft_tokens !== "number" ||
       !Number.isSafeInteger(q.soft_tokens) ||

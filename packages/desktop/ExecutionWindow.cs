@@ -29,6 +29,7 @@ public sealed class ExecutionWindow : Window
     readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(1) };
     ExecutionView view = new("idle", null, null, null, null, null, null, null, null, null, null);
     bool busy;
+    int loadVersion;
     public ExecutionWindow(Window owner, string project, Draft task, Func<IWorkspaceApi> api)
     {
         Owner = owner; this.project = project; this.task = task; this.api = api;
@@ -59,11 +60,11 @@ public sealed class ExecutionWindow : Window
     void Render()
     {
         var other = !view.Idle && !Mine;
-        step.Text = other ? "另一个任务正在使用执行通道" : view.Idle ? "尚未准备" : view.Step;
-        facts.Text = view.Idle || other ? "准备只在本机开一个读取入口，不启动客户端。"
-            : $"Codex · {view.Model ?? "未固定模型"} · 指纹 {view.ConfigurationFingerprint?[..8]}" + (view.Reads is { } r ? $" · 已读取任务 {r.Reads} 次" : "");
+        step.Text = other ? "另一个任务正在使用执行通道" : view.ReportPath is not null ? "已释放" : view.Idle ? "尚未准备" : view.Step;
+        facts.Text = view.ReportPath is { } path ? "脱敏报告已保存：" + path : view.Idle || other ? "准备只在本机开一个读取入口，不启动客户端。"
+            : $"{(view.Target == "deepseek_harness" ? "DSH" : "Codex")} · {view.Model ?? "未固定模型"} · 指纹 {view.ConfigurationFingerprint?[..8]}" + (view.Reads is { } r ? $" · 已读取任务 {r.Reads} 次" : "");
         limitRow.Visibility = view.Prepared && view.ConnectionId is not null && Mine ? Visibility.Visible : Visibility.Collapsed;
-        warning.Text = limitRow.Visibility == Visibility.Visible ? "批准后会启动一次 Codex 并产生模型费用；只执行一次，失败不会自动重试。用量上限是软上限，金额未知。" : "";
+        warning.Text = limitRow.Visibility == Visibility.Visible ? "批准后会启动一次该客户端并产生模型费用；只执行一次，失败不会自动重试。用量上限是软上限，金额未知。" : "";
         (action.Content, action.Visibility) = other ? ("", Visibility.Collapsed)
             : view.Idle ? ("准备", Visibility.Visible)
             : view.Prepared && view.ConnectionId is null ? ("邀请连接", Visibility.Visible)
@@ -74,8 +75,13 @@ public sealed class ExecutionWindow : Window
     }
     async Task Load()
     {
-        try { view = await api().GetAsync<ExecutionView>("execution"); error.Text = ""; }
-        catch (Exception ex) { error.Text = FormWindow.Explain(ex); }
+        var version = ++loadVersion;
+        try {
+            var result = await api().GetAsync<ExecutionView>("execution");
+            if (version != loadVersion) return;
+            view = result; error.Text = "";
+        }
+        catch (Exception ex) { if (version == loadVersion) error.Text = FormWindow.Explain(ex); }
         Render();
     }
     Task Act() => view.Idle ? Send("execution/prepare", new { project_id = project, task_id = task.Id })
@@ -85,18 +91,22 @@ public sealed class ExecutionWindow : Window
     Task Fail(string text) { error.Text = text; limit.Focus(); return Task.CompletedTask; }
     async Task Send(string path, object payload)
     {
-        if (busy) return; busy = true; error.Text = ""; Render();
+        if (busy) return; busy = true; loadVersion++; error.Text = ""; Render();
         try { view = await api().PostAsync<ExecutionView>(path, JsonSerializer.SerializeToElement(payload, ApiClient.Json)); }
-        catch (ApiException ex) { error.Text = Explain(ex.Code) ?? ex.UserMessage; await Load(); }
-        catch (Exception ex) { error.Text = FormWindow.Explain(ex); await Load(); }
+        catch (ApiException ex) { await Load(); error.Text = Explain(ex.Code) ?? ex.UserMessage; }
+        catch (Exception ex) { await Load(); error.Text = FormWindow.Explain(ex); }
         finally { busy = false; Render(); }
     }
     static string? Explain(string code) => code switch
     {
-        "CLIENT_NOT_PINNED" => "本机还没有固定 Codex。在数据库所在目录的 clients.json 里登记后再试。",
-        "CLIENT_PIN_MISMATCH" => "本机 Codex 程序和固定值不一致，已拒绝。请重新固定。",
-        "CLIENT_NOT_SUPPORTED" => "目前只支持 Codex 成员执行。",
+        "EXECUTION_RELEASE_INCOMPLETE" => "释放未完成。请查看本次执行目录内的 release-report.json。",
+        "CLIENT_NOT_PINNED" => "本机还没有固定此客户端。在数据库所在目录的 clients.json 里登记后再试。",
+        "CLIENT_PROFILE_MISMATCH" => "路由或模型与本次固定值不一致，已停止准备。",
+        "CLIENT_PIN_MISMATCH" => "本机客户端程序和固定值不一致，已拒绝。请重新固定。",
+        "CLIENT_NOT_SUPPORTED" => "此客户端尚未接入任务执行。",
+        "DSH_HOST_NOT_CONFIGURED" => "DSH 尚未配置受信任务宿主。",
         "TASK_NEEDS_ACTIVE_ASSIGNEE" => "任务需要分配给一个启用中的成员。",
+        "CONNECTION_EXISTS" => "该成员已有有效连接，请先在成员窗口核对并撤销需要替换的连接。",
         "EXECUTION_ALREADY_PREPARED" => "另一个任务已占用执行通道，先在那个任务上释放。",
         "EXECUTION_ALREADY_STARTED" => "这次批准已经用过，不会再执行。",
         "EXECUTION_BUSY" => "上一个操作还没完成。",

@@ -51,6 +51,7 @@ public sealed class ServiceHost : IAsyncDisposable
             var start = new ProcessStartInfo(node) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = Path.GetDirectoryName(entry)! };
             start.ArgumentList.Add(entry); start.Environment.Clear();
             foreach (var name in new[] { "SystemRoot", "WINDIR", "TEMP", "TMP" }) if (Environment.GetEnvironmentVariable(name) is { } value) start.Environment[name] = value;
+            start.Environment["USERPROFILE"] = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             start.Environment["CORE_DB"] = database;
             process = Process.Start(start) ?? throw new IOException("无法启动本地服务。");
             job.Add(process.Handle); // The entry does not touch the DB until this succeeds.

@@ -100,15 +100,21 @@ test("the codex target is accepted and exposes the same bounded read tools", asy
 test("every other target value is refused instead of being relabelled", async () => {
   const x = await setup("claude_desktop");
   try {
-    assert.deepEqual([...mcpTargets], ["claude_desktop", "codex"]);
-    for (const target of [
-      "deepseek_harness",
-      "codex_cli",
-      "Codex",
-      "",
-      "claude",
-      "cursor",
-    ])
+    assert.deepEqual(
+      [...mcpTargets],
+      ["claude_desktop", "codex", "deepseek_harness"],
+    );
+    const dsh = x.build({ target: "deepseek_harness" });
+    assert.equal(dsh.client.target, "deepseek_harness");
+    assert.deepEqual(
+      dsh.client.tools().map((t) => t.name),
+      ["task_get"],
+    );
+    assert.throws(
+      () => x.build({ target: "deepseek_harness", allow_message_poll: true }),
+      /MCP_CONFIG/,
+    );
+    for (const target of ["dsh", "codex_cli", "Codex", "", "claude", "cursor"])
       assert.throws(() => x.build({ target }), /MCP_CONFIG/, target);
     assert.throws(
       () => new McpReadClient({ ...x.config, target: undefined }, x.f.now),

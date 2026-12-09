@@ -146,6 +146,22 @@ for (const [mode, fault, state] of [
     assert.equal(report.exit.observed, true);
   });
 
+test("revoked approval closes the new session before its first prompt", async (t) => {
+  const { run } = await setup(t);
+  const { report } = await run("success", {
+    beforePrompt() {
+      throw new Error("revoked");
+    },
+  });
+  assert.equal(report.fault, "DSH_AUTHORIZATION_CHANGED");
+  assert.equal(report.session_state, "closed");
+  assert.deepEqual(report.requests, [
+    "initialize",
+    "session/new",
+    "session/close",
+  ]);
+});
+
 test("max_tokens stop is reported as a failure, not a completed task", async (t) => {
   const { run } = await setup(t);
   const { report } = await run("max-tokens");
