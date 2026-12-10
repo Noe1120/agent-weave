@@ -69,8 +69,17 @@ public sealed record TaskAuthorization(string RuntimeId, string TaskId, string C
 }
 public sealed record ExecutionReads(bool Activated, int Reads, int Denied);
 /// <summary>The one prepared execution, if any. Carries ids and a fingerprint, never a token.</summary>
-public sealed record ExecutionView(string State, string? ProjectId, string? TaskId, string? MemberId, string? RuntimeId, string? ConfigurationFingerprint, string? Route, string? Model, string? ConnectionId, ExecutionReads? Reads, TaskAuthorization? Receipt, string? ReportPath = null, string? Target = null)
+public sealed record ExecutionView(string State, string? ProjectId, string? TaskId, string? MemberId, string? RuntimeId, string? ConfigurationFingerprint, string? Route, string? Model, string? ConnectionId, ExecutionReads? Reads, TaskAuthorization? Receipt, string? ReportPath = null, string? Target = null, string? ClientVersion = null)
 {
+    public string ProfileLine
+    {
+        get
+        {
+            var client = Target switch { "deepseek_harness" => "DSH", "codex" or null => "Codex", _ => Target };
+            var fingerprint = ConfigurationFingerprint is { Length: > 0 } fp ? fp[..Math.Min(fp.Length, 8)] : "未知";
+            return $"{client} · {ClientVersion ?? "未记录版本"} · {Model ?? "未固定模型"} · 指纹 {fingerprint}\n路由 {Route ?? "未知"}";
+        }
+    }
     public bool Idle => State == "idle";
     public bool Prepared => State == "prepared";
     public bool Started => State == "started";

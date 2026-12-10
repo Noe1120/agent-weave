@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { mkdir, lstat, readdir, writeFile, rename } from "node:fs/promises";
 import { assertLocalRoot } from "./broker-paths.ts";
 import { CoreService } from "./service.ts";
@@ -33,6 +33,7 @@ interface Prepared {
   runtime: string;
   scope: string;
   token: string;
+  clientVersion: string;
   grant: string;
   run: string;
   assembly: Assembly;
@@ -137,6 +138,7 @@ export class DesktopExecution {
       task_id: p.task,
       member_id: p.member,
       target: p.assembly.target,
+      client_version: p.clientVersion,
       runtime_id: p.runtime,
       configuration_fingerprint: p.assembly.launcher.fingerprint,
       route: p.assembly.launcher.taskProfile?.route ?? null,
@@ -176,7 +178,11 @@ export class DesktopExecution {
       if (pin.state !== "pinned_match") reject(409, "CLIENT_PIN_MISMATCH");
       if (draft.client === "deepseek_harness" && !this.dshHost)
         reject(409, "DSH_HOST_NOT_CONFIGURED");
-      const ids = this.provision(project, draft.member, task);
+      const ids = {
+        runtime: randomUUID(),
+        readGrant: randomUUID(),
+        acceptance: randomUUID(),
+      };
       const dataRoot = join(this.root, ids.runtime);
       const facts: Prepared["facts"] = {
         launches: 0,
@@ -190,103 +196,112 @@ export class DesktopExecution {
         replyMatches: "UNKNOWN",
       };
       let assembly: Assembly;
-      try {
-        assertLocalRoot(dataRoot);
-        await mkdir(join(dataRoot, "client"), { recursive: true });
-        await mkdir(join(dataRoot, "bridge"), { recursive: true });
-        if (draft.client === "deepseek_harness") {
-          assembly = await openOwnerDshTask({
+      assertLocalRoot(dataRoot);
+      await mkdir(join(dataRoot, "client"), { recursive: true });
+      await mkdir(join(dataRoot, "bridge"), { recursive: true });
+      if (draft.client === "deepseek_harness") {
+        assembly = await openOwnerDshTask({
+          core: this.core,
+          workspace: this.w,
+          project,
+          task,
+          runtime: ids.runtime,
+          pin: pin.client,
+          dataRoot,
+          readGrant: {
+            id: ids.readGrant,
+            resource_ids: [task, ids.acceptance],
+          },
+          connection: () => this.prepared?.connection,
+          host: this.dshHost!,
+          facts,
+        });
+      } else
+        assembly = {
+          target: "codex",
+          ...(await openOwnerCodexTask({
             core: this.core,
             workspace: this.w,
-            project,
-            task,
-            runtime: ids.runtime,
-            pin: pin.client,
-            dataRoot,
-            controlToken: ids.token,
+            project_id: project,
+            task_id: task,
             readGrant: {
               id: ids.readGrant,
               resource_ids: [task, ids.acceptance],
             },
-            connection: () => this.prepared?.connection,
-            host: this.dshHost!,
-            facts,
-          });
-        } else
-          assembly = {
-            target: "codex",
-            ...(await openOwnerCodexTask({
-              core: this.core,
-              workspace: this.w,
-              project_id: project,
-              task_id: task,
-              readGrant: {
-                id: ids.readGrant,
-                resource_ids: [task, ids.acceptance],
-              },
-              connectionToken: () => this.prepared?.connection?.token ?? "",
-              bridgeDataRoot: join(dataRoot, "bridge"),
-              egress: {
-                provider_fingerprint: createHash("sha256")
-                  .update(
-                    JSON.stringify([
-                      pin.client.provider_id,
-                      pin.client.route,
-                      pin.client.model,
-                    ]),
-                  )
-                  .digest("hex"),
-                expires_at: new Date(this.w.now() + 300000).toISOString(),
-              },
-              launcher: (bridge) => {
-                const launcher = this.factory(
-                  bridge,
-                  join(dataRoot, "client"),
-                  pin.client,
-                );
-                return {
-                  ...launcher,
-                  async launch(allowed) {
-                    facts.launches++;
-                    facts.turnCount = "UNKNOWN";
-                    const handle = await launcher.launch(allowed);
-                    void handle.closed.then(
-                      (exit) => {
-                        facts.turnCount = exit.statistics.generation;
-                        if (exit.exit_observed) {
-                          facts.exitCode = exit.code ?? "UNKNOWN";
-                          facts.forcedExit = exit.forced;
-                        }
-                        const reply = exit.statistics.turn?.last_agent_message;
-                        if (reply != null)
-                          facts.replyMatches =
-                            reply.includes(task) && /\bdraft\b/.test(reply);
-                      },
-                      () => {
-                        facts.replyMatches = "UNKNOWN";
-                      },
-                    );
-                    return handle;
-                  },
-                };
-              },
-              controller: { now: this.w.now, monitorMs: 250, turnMs: 150000 },
-            })),
-          };
+            connectionToken: () => this.prepared?.connection?.token ?? "",
+            bridgeDataRoot: join(dataRoot, "bridge"),
+            egress: {
+              provider_fingerprint: createHash("sha256")
+                .update(
+                  JSON.stringify([
+                    pin.client.provider_id,
+                    pin.client.route,
+                    pin.client.model,
+                  ]),
+                )
+                .digest("hex"),
+              expires_at: new Date(this.w.now() + 300000).toISOString(),
+            },
+            launcher: (bridge) => {
+              const launcher = this.factory(
+                bridge,
+                join(dataRoot, "client"),
+                pin.client,
+              );
+              return {
+                ...launcher,
+                async launch(allowed) {
+                  facts.launches++;
+                  facts.turnCount = "UNKNOWN";
+                  const handle = await launcher.launch(allowed);
+                  void handle.closed.then(
+                    (exit) => {
+                      facts.turnCount = exit.statistics.generation;
+                      if (exit.exit_observed) {
+                        facts.exitCode = exit.code ?? "UNKNOWN";
+                        facts.forcedExit = exit.forced;
+                      }
+                      const reply = exit.statistics.turn?.last_agent_message;
+                      if (reply != null)
+                        facts.replyMatches =
+                          reply.includes(task) && /\bdraft\b/.test(reply);
+                    },
+                    () => {
+                      facts.replyMatches = "UNKNOWN";
+                    },
+                  );
+                  return handle;
+                },
+              };
+            },
+            controller: { now: this.w.now, monitorMs: 250, turnMs: 150000 },
+          })),
+        };
+      try {
+        this.w.auth.authorize(owner, csrf);
+        const control = this.provision(
+          project,
+          draft.member,
+          task,
+          ids,
+          draft.client,
+        );
+        facts.preparedLaunches = facts.launches;
+        this.prepared = {
+          facts,
+          project,
+          member: draft.member,
+          task,
+          runtime: ids.runtime,
+          ...control,
+          assembly,
+          clientVersion: pin.client.client_version,
+          started: false,
+        };
       } catch (error) {
-        this.retire(ids);
+        await assembly.close();
         throw error;
       }
-      facts.preparedLaunches = facts.launches;
-      this.prepared = {
-        facts,
-        project,
-        member: draft.member,
-        task,
-        ...ids,
-        assembly,
-        started: false,
-      };
       return this.view(owner);
     });
   }
@@ -295,18 +310,30 @@ export class DesktopExecution {
    * one active run, a policy and a grant scoped to this runtime, its scope and
    * this one task. It never reaches the client; the bridge holds only the gate.
    */
-  private provision(project: string, member: string, task: string) {
+  private provision(
+    project: string,
+    member: string,
+    task: string,
+    ids: { runtime: string; readGrant: string; acceptance: string },
+    client: string,
+  ) {
     const s = this.w.store,
-      runtime = randomUUID(),
+      { runtime, readGrant, acceptance } = ids,
       scope = randomUUID(),
       run = randomUUID(),
       policy = randomUUID(),
       grant = randomUUID(),
-      readGrant = randomUUID(),
       domain = project + ":desktop-execution";
-    const acceptance = randomUUID();
     const resources = [task, acceptance, scope, runtime];
     return s.transaction(() => {
+      if (
+        !s.db
+          .prepare(
+            "SELECT 1 FROM workspace_drafts d JOIN workspace_members m ON m.id=d.assignee_id AND m.project_id=d.project_id WHERE d.id=? AND d.project_id=? AND d.state='draft' AND m.id=? AND m.state='active' AND m.client=?",
+          )
+          .get(task, project, member, client)
+      )
+        reject(409, "TASK_NEEDS_ACTIVE_ASSIGNEE");
       s.putRun({
         id: run,
         project_id: project,
@@ -379,15 +406,7 @@ export class DesktopExecution {
         dependencies: [task, acceptance],
         data: { task_ids: [task], evidence_ids: [] },
       });
-      return {
-        runtime,
-        scope,
-        token,
-        readGrant,
-        run,
-        grant,
-        acceptance,
-      };
+      return { scope, token, run, grant };
     });
   }
   private retire(ids: { run: string; grant: string }) {
@@ -469,7 +488,7 @@ export class DesktopExecution {
       // Marked before start: a failed launch consumes the approval and is never retried.
       p.started = true;
       if (p.assembly.target === "deepseek_harness") {
-        await p.assembly.execute();
+        await p.assembly.execute(p.token);
         return this.view(owner);
       }
       const gw = p.assembly.gateway;
@@ -606,33 +625,30 @@ const officialLauncher: LauncherFactory = (bridge, dataRoot, pin) => {
   const exe = pin.files.find((f) => /(^|[\\/])codex\.exe$/i.test(f.path));
   if (!exe) throw new Error("CLIENT_NOT_PINNED");
   const installation = dirname(resolve(pin.installation_root, exe.path));
-  const providerConfig = join(
-    process.env.USERPROFILE ?? "",
-    ".codex",
-    "config.toml",
-  );
+  const home = process.env.USERPROFILE;
+  if (
+    !home ||
+    !isAbsolute(home) ||
+    !pin.provider_id ||
+    !pin.model ||
+    !pin.route
+  )
+    reject(409, "CLIENT_PROFILE_MISMATCH");
   const launcher = officialCodexRelayLauncher(
     {
       installation_root: installation,
       data_root: dataRoot,
       client_version: pin.client_version,
       executable_sha256: exe.sha256,
-      ...(pin.provider_id
-        ? {
-            provider_reuse: {
-              source_config: providerConfig,
-              provider_id: pin.provider_id,
-              ...(pin.model ? { model: pin.model } : {}),
-            },
-          }
-        : {}),
+      provider_reuse: {
+        source_config: join(home, ".codex", "config.toml"),
+        provider_id: pin.provider_id,
+      },
       code_mode: { direct_only_tool_namespaces: ["mcp__agent_weave_probe"] },
     },
     bridge,
   );
   if (
-    !pin.route ||
-    !pin.model ||
     launcher.taskProfile?.route !== pin.route ||
     launcher.taskProfile.model !== pin.model
   )

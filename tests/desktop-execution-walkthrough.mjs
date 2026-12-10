@@ -133,6 +133,80 @@ try {
   pin("0".repeat(64));
   assert.equal((await prepare(task.id)).body.code, "CLIENT_PIN_MISMATCH");
   pin(good);
+  // Exercise the shipped launcher factory on synthetic files, only through prepare/release.
+  const preflightTask = await cmd("create_draft", {
+    project_id: project.id,
+    title: "准备核对",
+    description: "",
+    acceptance: "",
+    assignee_id: member.id,
+  });
+  const previousProfile = process.env.USERPROFILE;
+  const fixtureHome = join(temp.directory, "operator");
+  mkdirSync(join(fixtureHome, ".codex"), { recursive: true });
+  const configured = JSON.parse(readFileSync(w.clientsFile, "utf8"));
+  configured.clients[0].provider_id = "fixture";
+  writeFileSync(w.clientsFile, JSON.stringify(configured));
+  const official = new DesktopExecution(w, {
+    root: join(temp.directory, "preflight"),
+    clientsFile: w.clientsFile,
+  });
+  try {
+    process.env.USERPROFILE = fixtureHome;
+    w.execution = official;
+    const source = join(fixtureHome, ".codex", "config.toml");
+    const route = configured.clients[0].route;
+    const model = configured.clients[0].model;
+    for (const [active, selectedModel, url] of [
+      ["fixture", "different-model", route],
+      ["other", model, route],
+      ["fixture", model, "http://127.0.0.1:1/v1"],
+      ["fixture", model, route],
+    ]) {
+      const config = [
+        "model_provider = " + JSON.stringify(active),
+        "model = " + JSON.stringify(selectedModel),
+        "[model_providers.fixture]",
+        "base_url = " + JSON.stringify(url),
+        'wire_api = "responses"',
+        "requires_openai_auth = false",
+      ].join("\n");
+      writeFileSync(source, config);
+      const result = await prepare(preflightTask.id);
+      if (active !== "fixture" || selectedModel !== model || url !== route) {
+        assert.equal(
+          result.body.code,
+          "CLIENT_PROFILE_MISMATCH",
+          "prepare accepted a mismatched provider, model or route",
+        );
+        assert.equal((await call("execution")).body.data.state, "idle");
+        assert.equal(store.getResource(preflightTask.id), undefined);
+        continue;
+      }
+      assert.equal(result.status, 200, JSON.stringify(result.body.code));
+      assert.equal(result.body.data.client_version, "fixture-1");
+      assert.equal(result.body.data.route, route);
+      assert.equal(result.body.data.model, model);
+      const released = (
+        await call("execution/release", {
+          runtime_id: result.body.data.runtime_id,
+        })
+      ).body.data.report;
+      assert.equal(released.launch_attempts, 0);
+      assert.equal(released.receipt.decision, "none");
+      assert.equal(readFileSync(source, "utf8"), config);
+    }
+    report.shipped_prepare_profile_checked = true;
+  } finally {
+    if (previousProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = previousProfile;
+    w.execution = execution;
+    try {
+      await official.dispose();
+    } finally {
+      pin(good);
+    }
+  }
   const prepared = await prepare(task.id);
   assert.equal(prepared.status, 200, JSON.stringify(prepared.body));
   const view = prepared.body.data;

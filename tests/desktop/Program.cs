@@ -108,6 +108,10 @@ Test("execution view steps go prepare, invite, run and never skip a step", () =>
     Check(V("""{"state":"idle","report_path":"release-report.json"}""").ReportPath == "release-report.json", "Release report location lost");
     var prepared = V("""{"state":"prepared","project_id":"p","task_id":"t","member_id":"m","runtime_id":"r","configuration_fingerprint":"abcdef0123456789","route":"x","model":"m","connection_id":null,"reads":{"activated":false,"reads":0,"denied":0},"receipt":null}""");
     Check(prepared.Prepared && prepared.Step == "已准备，下一步：邀请连接", "Needs invite");
+    Check(prepared.ProfileLine.Contains("未记录版本") && prepared.ProfileLine.Contains("x"), "Older service profile");
+    var pinned = V("""{"state":"prepared","target":"codex","client_version":"fixture-1","route":"http://127.0.0.1:15721/v1","model":"fixture-model","configuration_fingerprint":"ab"}""");
+    foreach (var value in new[] { "Codex", "fixture-1", "http://127.0.0.1:15721/v1", "fixture-model", "ab" })
+        Check(pinned.ProfileLine.Contains(value), "Approval profile omitted " + value);
     var connected = prepared with { ConnectionId = "c" };
     Check(connected.Step == "已连接，下一步：批准并执行", "Needs run");
     var started = V("""{"state":"started","project_id":"p","task_id":"t","runtime_id":"r","connection_id":"c","receipt":{"runtime_id":"r","task_id":"t","connection_id":"c","model":"m","soft_tokens":1,"expires_at":"x","state":"consumed","execution":{"state":"closed","turn_state":"completed","tokens":64,"exit_observed":true,"fault":null}}}""");

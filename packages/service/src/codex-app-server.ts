@@ -885,7 +885,10 @@ function reuseProvider(reuse: CodexProfile["provider_reuse"]): {
   label: string;
 } {
   contract(reuse);
-  const text = readFileSync(reuse.source_config, "utf8").replace(/^\uFEFF/, "");
+  const bytes = readFileSync(reuse.source_config);
+  if (createHash("sha256").update(bytes).digest("hex") !== reuse.sha256)
+    throw new AdapterFault("CODEX_CONFIG_CHANGED");
+  const text = bytes.toString("utf8").replace(/^\uFEFF/, "");
   const section = "model_providers." + reuse.provider_id;
   const baseUrl = tomlSectionValue(text, section, "base_url");
   const wire = tomlSectionValue(text, section, "wire_api");
@@ -929,7 +932,8 @@ export interface CodexLaunchLifecycle {
 export function officialCodexLauncher(
   input: unknown,
   lifecycle?: CodexLaunchLifecycle,
-): CodexLauncher {
+  expectedProviderDigest?: string,
+): CodexLauncher & { readonly providerDigest?: string } {
   const o = object(input),
     required = [
       "installation_root",
@@ -1037,7 +1041,13 @@ export function officialCodexLauncher(
         "base_url",
       ),
       model = p.provider_reuse.model ?? tomlSectionValue(text, null, "model");
-    if (loopbackBase(route) && typeof model === "string" && label(model))
+    if (
+      tomlSectionValue(text, null, "model_provider") ===
+        p.provider_reuse.provider_id &&
+      loopbackBase(route) &&
+      typeof model === "string" &&
+      label(model)
+    )
       providerMetadata = Object.freeze({ route, model });
     p.provider_reuse = {
       source_config: source,
@@ -1046,6 +1056,11 @@ export function officialCodexLauncher(
       sha256: createHash("sha256").update(bytes).digest("hex"),
     };
   }
+  if (
+    expectedProviderDigest !== undefined &&
+    expectedProviderDigest !== p.provider_reuse?.sha256
+  )
+    throw new AdapterFault("CODEX_CONFIG_CHANGED");
   const between = relative(p.installation_root, p.data_root);
   contract(
     between !== "" &&
@@ -1072,6 +1087,7 @@ export function officialCodexLauncher(
     .digest("hex");
   return Object.freeze({
     ...(providerMetadata ? { providerMetadata } : {}),
+    ...(p.provider_reuse ? { providerDigest: p.provider_reuse.sha256 } : {}),
     fingerprint: fp,
     clientVersion: p.client_version,
     source: "official_codex" as const,

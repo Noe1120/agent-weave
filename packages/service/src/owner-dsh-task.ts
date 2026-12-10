@@ -27,7 +27,6 @@ export async function openOwnerDshTask(options: {
   runtime: string;
   pin: PinnedClient;
   dataRoot: string;
-  controlToken: string;
   readGrant: { id: string; resource_ids: string[] };
   connection: () => { id: string; token: string } | undefined;
   host: DshHost;
@@ -73,10 +72,10 @@ export async function openOwnerDshTask(options: {
   let closing = false,
     work: Promise<void> | undefined;
   const decisions = new OwnerTaskAuthorizations(w);
-  const authorized = () => {
+  const authorized = (controlToken: string) => {
     const ctx = authenticate(
       w.store,
-      options.controlToken,
+      controlToken,
       project,
       "runtime_control",
       w.now(),
@@ -87,12 +86,12 @@ export async function openOwnerDshTask(options: {
       reject(409, "AUTHORIZATION_NOT_AVAILABLE");
     return ctx.grant;
   };
-  async function execute() {
+  async function execute(controlToken: string) {
     const connection = options.connection();
     if (!connection) reject(409, "CONNECTION_REQUIRED");
     const ctx = authenticate(
       w.store,
-      options.controlToken,
+      controlToken,
       project,
       "runtime_control",
       w.now(),
@@ -143,8 +142,8 @@ export async function openOwnerDshTask(options: {
             expires_at: decision.expires_at,
           },
         },
-      }).prepareClient(() => !!authorized());
-      authorized();
+      }).prepareClient(() => !!authorized(controlToken));
+      authorized(controlToken);
       const cwd = join(dataRoot, "client");
       facts.launches++;
       facts.turnCount = "UNKNOWN";
@@ -184,7 +183,7 @@ export async function openOwnerDshTask(options: {
             '". Return its task id and status.',
           softContextTokens: decision.soft_tokens,
           beforePrompt: () => {
-            authorized();
+            authorized(controlToken);
           },
           allowTool(title, input) {
             if (
@@ -192,7 +191,7 @@ export async function openOwnerDshTask(options: {
               canonical(input) !== canonical({ task_id: task })
             )
               return false;
-            const grant = authorized();
+            const grant = authorized(controlToken);
             provision({
               project_id: project,
               runtime_id: runtime,
@@ -291,9 +290,9 @@ export async function openOwnerDshTask(options: {
     target: "deepseek_harness" as const,
     launcher: { fingerprint, taskProfile: profile },
     reads: gate.stats,
-    execute() {
+    execute(controlToken: string) {
       if (work) reject(409, "EXECUTION_ALREADY_STARTED");
-      const result = execute();
+      const result = execute(controlToken);
       // Keep completion separate from the command result: a failed command still permits release.
       work = result.then(
         () => undefined,

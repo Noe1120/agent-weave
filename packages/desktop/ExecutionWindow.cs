@@ -62,7 +62,7 @@ public sealed class ExecutionWindow : Window
         var other = !view.Idle && !Mine;
         step.Text = other ? "另一个任务正在使用执行通道" : view.ReportPath is not null ? "已释放" : view.Idle ? "尚未准备" : view.Step;
         facts.Text = view.ReportPath is { } path ? "脱敏报告已保存：" + path : view.Idle || other ? "准备只在本机开一个读取入口，不启动客户端。"
-            : $"{(view.Target == "deepseek_harness" ? "DSH" : "Codex")} · {view.Model ?? "未固定模型"} · 指纹 {view.ConfigurationFingerprint?[..8]}" + (view.Reads is { } r ? $" · 已读取任务 {r.Reads} 次" : "");
+            : view.ProfileLine + (view.Reads is { } r ? $" · 已读取任务 {r.Reads} 次" : "");
         limitRow.Visibility = view.Prepared && view.ConnectionId is not null && Mine ? Visibility.Visible : Visibility.Collapsed;
         warning.Text = limitRow.Visibility == Visibility.Visible ? "批准后会启动一次该客户端并产生模型费用；只执行一次，失败不会自动重试。用量上限是软上限，金额未知。" : "";
         (action.Content, action.Visibility) = other ? ("", Visibility.Collapsed)
@@ -101,7 +101,7 @@ public sealed class ExecutionWindow : Window
     {
         "EXECUTION_RELEASE_INCOMPLETE" => "释放未完成。请查看本次执行目录内的 release-report.json。",
         "CLIENT_NOT_PINNED" => "本机还没有固定此客户端。在数据库所在目录的 clients.json 里登记后再试。",
-        "CLIENT_PROFILE_MISMATCH" => "路由或模型与本次固定值不一致，已停止准备。",
+        "CLIENT_PROFILE_MISMATCH" => "当前 provider、模型或路由与固定配置不符，请核对后重新准备。",
         "CLIENT_PIN_MISMATCH" => "本机客户端程序和固定值不一致，已拒绝。请重新固定。",
         "CLIENT_NOT_SUPPORTED" => "此客户端尚未接入任务执行。",
         "DSH_HOST_NOT_CONFIGURED" => "DSH 尚未配置受信任务宿主。",

@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tempWorkspace } from "./temp.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -274,6 +276,45 @@ test("a changed operator configuration is refused at launch, not silently reused
     () => launcher.launch(() => true),
     (error: unknown) =>
       error instanceof AdapterFault && error.code === "CODEX_CONFIG_CHANGED",
+  );
+});
+
+test("a provider edit during installation verification cannot reach the isolated home", async (t) => {
+  const temp = tempWorkspace();
+  t.after(() => temp.dispose());
+  const install = join(temp.directory, "install"),
+    data = join(temp.directory, "data");
+  mkdirSync(install);
+  mkdirSync(data);
+  const binary = "inert fixture";
+  writeFileSync(join(install, "codex.exe"), binary);
+  const file = join(temp.directory, "provider.toml");
+  const config =
+    'model_provider = "test"\nmodel = "fixture"\n[model_providers.test]\nbase_url = "http://127.0.0.1:1/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nexperimental_bearer_token = "synthetic-local-only"';
+  writeFileSync(file, config);
+  const host = officialCodexLauncher({
+    ...profile,
+    installation_root: install,
+    data_root: data,
+    executable_sha256: createHash("sha256").update(binary).digest("hex"),
+    provider_reuse: { source_config: file, provider_id: "test" },
+  });
+  let checks = 0;
+  const pending = host.launch(() => ++checks === 1);
+  writeFileSync(file, config.replace(":1/v1", ":2/v1"));
+  await assert.rejects(pending, { code: "CODEX_CONFIG_CHANGED" });
+  assert.deepEqual(readdirSync(data), []);
+  assert.throws(
+    () =>
+      officialCodexLauncher(
+        {
+          ...profile,
+          provider_reuse: { source_config: file, provider_id: "test" },
+        },
+        undefined,
+        host.providerDigest,
+      ),
+    { code: "CODEX_CONFIG_CHANGED" },
   );
 });
 

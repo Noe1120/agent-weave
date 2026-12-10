@@ -106,8 +106,6 @@ export function officialCodexRelayLauncher(
       );
       const bridge = await factory.prepareClient(allowed);
       try {
-        if (officialCodexLauncher(pinned).fingerprint !== base.fingerprint)
-          throw new AdapterFault("CODEX_CONFIG_CHANGED");
         const lifecycle = createCodexRelayLifecycle(
           bridge,
           pinned.data_root as string,
@@ -119,6 +117,7 @@ export function officialCodexRelayLauncher(
             relay_binding: JSON.parse(bridge.launch.env.TEAM_RELAY),
           },
           lifecycle,
+          base.providerDigest,
         ).launch(allowed);
       } catch (error) {
         await bridge.abort();
