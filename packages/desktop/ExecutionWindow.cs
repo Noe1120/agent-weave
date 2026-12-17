@@ -50,7 +50,19 @@ public sealed class ExecutionWindow : Window
         AutomationProperties.SetAutomationId(action, "ExecutionAction"); AutomationProperties.SetAutomationId(release, "ExecutionRelease");
         AutomationProperties.SetAutomationId(error, "ExecutionError"); AutomationProperties.SetLiveSetting(step, AutomationLiveSetting.Polite);
         action.Click += async (_, _) => await Act();
-        release.Click += async (_, _) => await Send("execution/release", new { runtime_id = view.RuntimeId });
+        release.Click += async (_, _) =>
+        {
+            var selected = view;
+            var prompt = selected.Phase switch
+            {
+                "queued" => "取消排队并撤销本次批准？再次执行需要重新批准。",
+                "running" => "释放会请求结束本次执行，已产生的用量仍可能计费。继续释放吗？",
+                _ => null
+            };
+            if (prompt is not null && MessageBox.Show(this, prompt, "执行任务", MessageBoxButton.OKCancel,
+                MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+            await Send(selected.ReleaseCommand, selected.ReleasePayload);
+        };
         poll.Tick += async (_, _) => { poll.Stop(); if (!busy && !closed) await Load(true); };
         Loaded += async (_, _) => await Load();
         Closed += (_, _) => { closed = true; loadVersion++; poll.Stop(); };
@@ -66,14 +78,15 @@ public sealed class ExecutionWindow : Window
         facts.Text = Mine && view.Blocked ? "待核实的任务 ID：" + view.BlockingTaskId
             : view.ReportPath is { } path ? "脱敏报告已保存：" + path : view.Idle || other ? "准备只在本机开一个读取入口，不启动客户端。"
             : view.ProfileLine + (view.Reads is { } r ? $" · 已读取任务 {r.Reads} 次" : "");
-        limitRow.Visibility = view.Prepared && !view.Stale && view.ConnectionId is not null && Mine ? Visibility.Visible : Visibility.Collapsed;
+        limitRow.Visibility = view.Prepared && view.Phase != "report_pending" && !view.Stale && view.ConnectionId is not null && Mine ? Visibility.Visible : Visibility.Collapsed;
         warning.Text = limitRow.Visibility == Visibility.Visible ? "批准后会启动一次该客户端并产生模型费用；只执行一次，失败不会自动重试。用量上限是软上限，金额未知。" : "";
-        (action.Content, action.Visibility) = other || view.Stale || (view.Idle && !canPrepare) ? ("", Visibility.Collapsed)
+        (action.Content, action.Visibility) = other || view.Phase == "report_pending" || view.Stale || (view.Idle && !canPrepare) ? ("", Visibility.Collapsed)
             : view.Idle ? ("准备", Visibility.Visible)
             : view.Prepared && view.ConnectionId is null ? ("邀请连接", Visibility.Visible)
             : view.Prepared ? ("批准并执行一次", Visibility.Visible)
             : ("", Visibility.Collapsed);
         release.Visibility = !view.Idle && !view.Blocked && Mine ? Visibility.Visible : Visibility.Collapsed;
+        release.Content = view.Phase switch { "queued" => "取消排队", "report_pending" => "重试保存报告", _ => "释放" };
         action.IsEnabled = release.IsEnabled = !busy;
         poll.Stop();
         if (!closed && !busy && view.Waiting) poll.Start();
@@ -107,6 +120,8 @@ public sealed class ExecutionWindow : Window
     static string? Explain(string code) => code switch
     {
         "EXECUTION_RELEASE_INCOMPLETE" => "释放未完成。请查看本次执行目录内的 release-report.json。",
+        "EXECUTION_NOT_QUEUED" => "任务已经离开队列，取消请求未生效。",
+        "EXECUTION_REPORT_WRITE_FAILED" => "脱敏摘要已保存。请检查执行目录后重试保存报告。",
         "CLIENT_NOT_PINNED" => "本机还没有固定此客户端。在数据库所在目录的 clients.json 里登记后再试。",
         "CLIENT_PROFILE_MISMATCH" => "当前 provider、模型或路由与固定配置不符，请核对后重新准备。",
         "CLIENT_PIN_MISMATCH" => "本机客户端程序和固定值不一致，已拒绝。请重新固定。",

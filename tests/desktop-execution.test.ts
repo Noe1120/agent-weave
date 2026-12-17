@@ -2,7 +2,7 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { Store, digest } from "../packages/service/src/store.ts";
 import { WorkspaceService } from "../packages/service/src/workspace-service.ts";
 import { DesktopExecution } from "../packages/service/src/desktop-execution.ts";
@@ -121,6 +121,7 @@ function setup(t: TestContext, concurrency = 1) {
   };
   const phase = (id: string) => engine.view(token, id).phase;
   return {
+    root: options.root,
     w,
     store,
     token,
@@ -268,6 +269,29 @@ test("owner center scopes queue, cancels only waiting work and retains a redacte
     ).status,
     404,
   );
+});
+
+test("a failed release file write retains the receipt and retries without relaunching", async (t) => {
+  const f = setup(t),
+    task = f.task();
+  f.barrier.resolve();
+  const ref = await f.start(task.id);
+  await t.waitFor(() => assert.equal(f.phase(task.id), "failed"));
+  const path = join(f.root, ref.runtime_id, "release-report.json");
+  mkdirSync(path);
+  await assert.rejects(f.release(ref), /EXECUTION_REPORT_WRITE_FAILED/);
+  const history = () => f.engine.list(f.token, f.project_id, true, null).items;
+  assert.equal(history()[0]?.report?.decision, "consumed");
+  assert.equal(history()[0]?.report?.file_saved, false);
+  const data = attempt(f.store, ref.runtime_id)!.data;
+  assert.equal(f.store.getGrant(data.grant)?.state, "revoked");
+  assert.equal(f.store.getRun(data.run)?.state, "closed");
+  renameSync(path, path + ".fixture");
+  const repeated = await f.release(ref);
+  assert.equal(repeated.report.receipt.decision, "consumed");
+  assert.equal(history()[0]?.report?.file_saved, true);
+  assert.equal(history().length, 1);
+  assert.deepEqual(f.launches, [task.id]);
 });
 
 test("a cancelled draft can be prepared again with a new identity", async (t) => {

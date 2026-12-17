@@ -9,16 +9,12 @@ import type { Store } from "./store.ts";
 import { reject } from "./workspace-auth.ts";
 import type { WorkspaceService } from "./workspace-service.ts";
 
-export function saveReleaseSummary(
-  store: Store,
-  runtime: string,
-  report: ReleaseSummary,
-) {
+export function confirmReportFile(store: Store, runtime: string) {
   store.transaction(() => {
     const row = attempt(store, runtime);
-    if (!row || !["released", "unknown"].includes(row.data.phase))
+    if (!row?.data.report || !["released", "unknown"].includes(row.data.phase))
       reject(409, "EXECUTION_RELEASE_INCOMPLETE");
-    row.data.report = report;
+    row.data.report.file_saved = true;
     row.revision = nextRevision(row.revision);
     store.putResource(row);
   });
@@ -34,6 +30,7 @@ function summary(report: ReleaseSummary | undefined) {
     exit_observed: report.exit_observed,
     reply_matches: report.reply_matches,
     release_completed: report.release_completed,
+    file_saved: report.file_saved ?? null,
   };
 }
 

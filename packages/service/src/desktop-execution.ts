@@ -1,6 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { mkdir, lstat, readdir, writeFile, rename } from "node:fs/promises";
+import {
+  mkdir,
+  lstat,
+  readdir,
+  writeFile,
+  rename,
+  unlink,
+} from "node:fs/promises";
 import { assertLocalRoot } from "./broker-paths.ts";
 import { CoreService } from "./service.ts";
 import type { WorkspaceService } from "./workspace-service.ts";
@@ -15,7 +22,7 @@ import type { CodexLauncher } from "./codex-app-server.ts";
 import { loadPinned, type PinnedClient } from "./pinned-clients.ts";
 import { reject } from "./workspace-auth.ts";
 import { uuid } from "./adapter-contract.ts";
-import { executionPage, saveReleaseSummary } from "./execution-center.ts";
+import { executionPage, confirmReportFile } from "./execution-center.ts";
 import {
   blockedTask,
   changePhase,
@@ -26,6 +33,7 @@ import {
   retireAttempt,
   type DraftBinding,
   type Phase,
+  type ReleaseSummary,
 } from "./desktop-attempt.ts";
 import type { Action, Grant, Policy, Resource } from "./domain.ts";
 
@@ -61,6 +69,7 @@ interface Prepared extends DraftBinding {
     replyMatches: boolean | "UNKNOWN";
   };
   releasing?: boolean;
+  reportPending?: boolean;
   closing?: Promise<{
     closed: boolean;
     receipt: ReturnType<OwnerTaskAuthorizations["inspect"]> | null;
@@ -220,7 +229,7 @@ export class DesktopExecution {
       : null;
     return {
       state: started ? ("started" as const) : ("prepared" as const),
-      phase: p.phase,
+      phase: p.reportPending ? ("report_pending" as const) : p.phase,
       stale: !currentDraft(this.w.store, p),
       project_id: p.project,
       task_id: p.task,
@@ -673,12 +682,13 @@ export class DesktopExecution {
     fields(value, ["runtime_id"]);
     const p = this.current(value);
     return this.exclusive(p.task, async () => {
-      if (p.phase === "queued")
+      if (p.phase === "queued" && !p.closing)
         new OwnerTaskAuthorizations(this.w).revoke(owner, csrf, {
           project_id: p.project,
           runtime_id: p.runtime,
         });
-      const { closed, receipt } = await this.close(p);
+      const { closed, receipt } = await this.close(p, true);
+      p.reportPending = true;
       const root = assertLocalRoot(join(this.root, p.runtime));
       const report = {
         release_completed: closed,
@@ -707,21 +717,21 @@ export class DesktopExecution {
       };
       const path = join(root, "release-report.json");
       const temporary = path + "." + randomUUID();
-      await writeFile(temporary, JSON.stringify(report, null, 2) + "\n", {
-        flag: "wx",
-      });
-      await rename(temporary, path);
-      saveReleaseSummary(this.w.store, p.runtime, {
-        decision: report.receipt.decision,
-        task_reads: report.task_reads,
-        tokens: receipt?.execution?.tokens ?? null,
-        exit_observed: receipt?.execution?.exit_observed === true ? true : null,
-        reply_matches:
-          typeof report.reply_matches === "boolean"
-            ? report.reply_matches
-            : null,
-        release_completed: closed,
-      });
+      try {
+        await writeFile(temporary, JSON.stringify(report, null, 2) + "\n", {
+          flag: "wx",
+        });
+        try {
+          await rename(temporary, path);
+        } catch (error) {
+          await unlink(temporary);
+          throw error;
+        }
+        confirmReportFile(this.w.store, p.runtime);
+      } catch {
+        reject(500, "EXECUTION_REPORT_WRITE_FAILED");
+      }
+      p.reportPending = false;
       if (!closed) reject(409, "EXECUTION_RELEASE_INCOMPLETE");
       this.instances.delete(p.runtime);
       for (const wake of p.listeners) wake();
@@ -734,12 +744,13 @@ export class DesktopExecution {
     if (!p) reject(404, "NOT_FOUND_OR_DENIED");
     return p;
   }
-  private close(p: Prepared) {
+  private close(p: Prepared, saveReport = false) {
     p.releasing = true;
     const index = this.queue.indexOf(p);
     if (index >= 0) this.queue.splice(index, 1);
     p.closing ??= (async () => {
       let closed = false;
+      let summary: ReleaseSummary | undefined;
       try {
         const settled = await Promise.allSettled([p.assembly.close(), p.work]);
         const receipt =
@@ -750,9 +761,28 @@ export class DesktopExecution {
           settled.every((r) => r.status === "fulfilled") &&
           p.phase !== "unknown" &&
           p.phase !== "running";
+        if (saveReport)
+          summary = {
+            decision: receipt?.state ?? "none",
+            task_reads: p.assembly.reads().reads,
+            tokens: receipt?.execution?.tokens ?? null,
+            exit_observed:
+              receipt?.execution?.exit_observed === true ? true : null,
+            reply_matches:
+              typeof p.facts.replyMatches === "boolean"
+                ? p.facts.replyMatches
+                : null,
+            release_completed: closed,
+            file_saved: false,
+          };
         return { closed, receipt };
       } finally {
-        retireAttempt(this.w, p.runtime, closed ? "stopped" : "unknown");
+        retireAttempt(
+          this.w,
+          p.runtime,
+          closed ? "stopped" : "unknown",
+          summary,
+        );
         for (const wake of p.listeners) wake();
       }
     })();

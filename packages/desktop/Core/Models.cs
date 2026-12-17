@@ -93,10 +93,15 @@ public sealed record ExecutionView(string State, string? ProjectId, string? Task
     public bool Prepared => State == "prepared";
     public bool Started => State == "started";
     public bool Waiting => Phase is "queued" or "running";
+    public string ReleaseCommand => Phase == "queued" ? "execution/cancel-queued" : "execution/release";
+    public System.Text.Json.JsonElement ReleasePayload => Phase == "queued"
+        ? System.Text.Json.JsonSerializer.SerializeToElement(new { project_id = ProjectId, runtime_id = RuntimeId })
+        : System.Text.Json.JsonSerializer.SerializeToElement(new { runtime_id = RuntimeId });
     public string Step => Phase switch
     {
         _ when Blocked => BlockingTaskId == TaskId ? "上次执行的退出状态待核实" : "负责人的另一项执行退出状态待核实",
         "queued" => "已批准，正在排队",
+        "report_pending" => "已保存摘要，报告文件待写入",
         "running" => "正在执行",
         "failed" => Receipt?.Execution is null ? "本次未启动，请释放后重新准备" : "执行失败",
         "unknown" => "退出状态未知，需核实",

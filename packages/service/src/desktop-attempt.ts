@@ -48,6 +48,7 @@ export interface ReleaseSummary {
   exit_observed: boolean | null;
   reply_matches: boolean | null;
   release_completed: boolean;
+  file_saved?: boolean;
 }
 
 export function currentDraft(store: Store, binding: DraftBinding) {
@@ -241,6 +242,7 @@ export function retireAttempt(
   w: WorkspaceService,
   runtime: string,
   disposition: "stopped" | "unknown" | "recover",
+  report?: ReleaseSummary,
 ) {
   const s = w.store;
   s.transaction(() => {
@@ -271,6 +273,12 @@ export function retireAttempt(
     if (run.state !== state) s.putRun({ ...run, state });
     if (data.phase !== "unknown")
       changePhase(s, runtime, stopped ? "released" : "unknown", w.now());
+    if (report) {
+      const updated = attempt(s, runtime)!;
+      updated.data.report = { ...report, release_completed: stopped };
+      updated.revision = nextRevision(updated.revision);
+      s.putResource(updated);
+    }
   });
 }
 

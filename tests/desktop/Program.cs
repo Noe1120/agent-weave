@@ -125,6 +125,9 @@ Test("execution view steps go prepare, invite, run and never skip a step", () =>
     Check(started.Started && started.Step == "已完成 · 64 tokens", "Receipt step");
     Check((connected with { Stale = true }).Step.Contains("释放"), "Changed draft needs release");
     Check((started with { Phase = "queued" }).Waiting && (started with { Phase = "running" }).Waiting, "Observe active phases");
+    var queued = started with { Phase = "queued" };
+    Check(queued.ReleaseCommand == "execution/cancel-queued" && queued.ReleasePayload.GetProperty("project_id").GetString() == "p", "Cancellation must never fall through to running release");
+    Check(started.ReleaseCommand == "execution/release" && !started.ReleasePayload.TryGetProperty("project_id", out _), "Normal release payload");
     Check(!(started with { Phase = "unknown" }).Waiting, "Unknown requires reconciliation");
     var blocked = V("""{"state":"blocked","task_id":"t","blocking_task_id":"other","phase":"unknown"}""");
     Check(!blocked.Idle && !blocked.Waiting && blocked.Step.Contains("负责人"), "Show a blocked assignee after restart");
@@ -150,6 +153,7 @@ Test("execution center distinguishes cancellable queue entries, unknown usage an
     Check(!running.CanCancel && running.Duration == "00:01:01", "Started work is protected");
     var report = JsonSerializer.Deserialize<ReleaseSummary>("""{"decision":"consumed","task_reads":1,"tokens":null,"exit_observed":true,"reply_matches":false,"release_completed":true}""", ApiClient.Json)!;
     Check(report.Detail.Contains("用量未知") && report.Detail.Contains("回复不匹配"), "Missing usage or reply mismatch hidden");
+    Check((report with { FileSaved = false }).Detail.Contains("文件未确认"), "Missing file must not be reported as saved");
     return Task.CompletedTask;
 });
 

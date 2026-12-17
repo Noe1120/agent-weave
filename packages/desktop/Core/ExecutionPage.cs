@@ -27,7 +27,7 @@ public sealed record ExecutionItem(string RuntimeId, string TaskId, string Title
 }
 
 public sealed record ReleaseSummary(string Decision, int TaskReads, long? Tokens, bool? ExitObserved,
-    bool? ReplyMatches, bool ReleaseCompleted)
+    bool? ReplyMatches, bool ReleaseCompleted, bool? FileSaved = null)
 {
     public string Detail
     {
@@ -42,7 +42,8 @@ public sealed record ReleaseSummary(string Decision, int TaskReads, long? Tokens
             var reply = ReplyMatches switch { true => "回复匹配", false => "回复不匹配", _ => "回复未知" };
             var exit = ExitObserved == true ? "已观察到退出" : "退出未知";
             var release = ReleaseCompleted ? "已释放" : "释放未完成";
-            return $"{decision} · 读取 {TaskReads} 次 · {usage} · {reply} · {exit} · {release}";
+            var file = FileSaved switch { true => "文件已保存", false => "文件未确认", _ => "文件状态未知" };
+            return $"{decision} · 读取 {TaskReads} 次 · {usage} · {reply} · {exit} · {release} · {file}";
         }
     }
 }
