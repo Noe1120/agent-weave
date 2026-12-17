@@ -103,6 +103,8 @@ Test("task authorization receipt binds and never reads missing usage as zero", (
     Check(!lost.Done && lost.NeedsOwner && lost.Line == "退出状态未知", "Exit evidence required");
     var failed = list[0] with { Outcome = "failed" };
     Check(!failed.Done && failed.Line == "执行失败", "Invalid reply overrides protocol completion");
+    var interrupted = list[0] with { Outcome = "interrupted" };
+    Check(interrupted.NeedsOwner && !interrupted.Done && interrupted.Line.Contains("核实"), "Recovery establishes exit only");
     return Task.CompletedTask;
 });
 Test("execution view steps go prepare, invite, run and never skip a step", () =>
@@ -124,6 +126,8 @@ Test("execution view steps go prepare, invite, run and never skip a step", () =>
     Check((connected with { Stale = true }).Step.Contains("释放"), "Changed draft needs release");
     Check((started with { Phase = "queued" }).Waiting && (started with { Phase = "running" }).Waiting, "Observe active phases");
     Check(!(started with { Phase = "unknown" }).Waiting, "Unknown requires reconciliation");
+    var blocked = V("""{"state":"blocked","task_id":"t","blocking_task_id":"other","phase":"unknown"}""");
+    Check(!blocked.Idle && !blocked.Waiting && blocked.Step.Contains("负责人"), "Show a blocked assignee after restart");
     return Task.CompletedTask;
 });
 Test("data path is explicit absolute and stable, instance key ignores case", async () =>

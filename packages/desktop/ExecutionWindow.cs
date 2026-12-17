@@ -63,7 +63,8 @@ public sealed class ExecutionWindow : Window
         var canPrepare = task is { State: "draft", AssigneeId: not null };
         step.Text = other ? "任务不匹配" : view.ReportPath is not null ? "已释放" : !view.Idle ? view.Step
             : canPrepare ? "尚未准备" : "请先恢复任务并指定负责人";
-        facts.Text = view.ReportPath is { } path ? "脱敏报告已保存：" + path : view.Idle || other ? "准备只在本机开一个读取入口，不启动客户端。"
+        facts.Text = Mine && view.Blocked ? "待核实的任务 ID：" + view.BlockingTaskId
+            : view.ReportPath is { } path ? "脱敏报告已保存：" + path : view.Idle || other ? "准备只在本机开一个读取入口，不启动客户端。"
             : view.ProfileLine + (view.Reads is { } r ? $" · 已读取任务 {r.Reads} 次" : "");
         limitRow.Visibility = view.Prepared && !view.Stale && view.ConnectionId is not null && Mine ? Visibility.Visible : Visibility.Collapsed;
         warning.Text = limitRow.Visibility == Visibility.Visible ? "批准后会启动一次该客户端并产生模型费用；只执行一次，失败不会自动重试。用量上限是软上限，金额未知。" : "";
@@ -72,7 +73,7 @@ public sealed class ExecutionWindow : Window
             : view.Prepared && view.ConnectionId is null ? ("邀请连接", Visibility.Visible)
             : view.Prepared ? ("批准并执行一次", Visibility.Visible)
             : ("", Visibility.Collapsed);
-        release.Visibility = !view.Idle && Mine ? Visibility.Visible : Visibility.Collapsed;
+        release.Visibility = !view.Idle && !view.Blocked && Mine ? Visibility.Visible : Visibility.Collapsed;
         action.IsEnabled = release.IsEnabled = !busy;
         poll.Stop();
         if (!closed && !busy && view.Waiting) poll.Start();

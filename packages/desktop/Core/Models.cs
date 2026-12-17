@@ -50,11 +50,12 @@ public sealed record AuthorizationExecution(string State, string TurnState, int?
 public sealed record TaskAuthorization(string RuntimeId, string TaskId, string ConnectionId, string Model, int SoftTokens, string ExpiresAt, string State, AuthorizationExecution? Execution, string? Outcome = null)
 {
     /// <summary>Approved-but-unused and an unfinished run are things the owner may need to act on.</summary>
-    public bool NeedsOwner => State == "approved" || Outcome is "failed" or "unknown" || Execution?.State is "unknown" or "failed" or "disconnected" || Execution is { State: "closed", ExitObserved: false };
+    public bool NeedsOwner => State == "approved" || Outcome is "failed" or "unknown" or "interrupted" || Execution?.State is "unknown" or "failed" or "disconnected" || Execution is { State: "closed", ExitObserved: false };
     public bool Done => Outcome is null or "finished" && Execution is { State: "closed", TurnState: "completed", ExitObserved: true, Fault: null };
     public string Line => Outcome switch
     {
         "unknown" => "退出状态未知",
+        "interrupted" => "已退出，任务结果待核实",
         "failed" when Execution is not null => "执行失败",
         _ => ReceiptLine
     };
@@ -76,7 +77,7 @@ public sealed record TaskAuthorization(string RuntimeId, string TaskId, string C
 }
 public sealed record ExecutionReads(bool Activated, int Reads, int Denied);
 /// <summary>Execution for the selected task. Carries ids and a fingerprint, never a token.</summary>
-public sealed record ExecutionView(string State, string? ProjectId, string? TaskId, string? MemberId, string? RuntimeId, string? ConfigurationFingerprint, string? Route, string? Model, string? ConnectionId, ExecutionReads? Reads, TaskAuthorization? Receipt, string? ReportPath = null, string? Target = null, string? ClientVersion = null, string? Phase = null, bool Stale = false)
+public sealed record ExecutionView(string State, string? ProjectId, string? TaskId, string? MemberId, string? RuntimeId, string? ConfigurationFingerprint, string? Route, string? Model, string? ConnectionId, ExecutionReads? Reads, TaskAuthorization? Receipt, string? ReportPath = null, string? Target = null, string? ClientVersion = null, string? Phase = null, bool Stale = false, string? BlockingTaskId = null)
 {
     public string ProfileLine
     {
@@ -88,11 +89,13 @@ public sealed record ExecutionView(string State, string? ProjectId, string? Task
         }
     }
     public bool Idle => State == "idle";
+    public bool Blocked => State == "blocked";
     public bool Prepared => State == "prepared";
     public bool Started => State == "started";
     public bool Waiting => Phase is "queued" or "running";
     public string Step => Phase switch
     {
+        _ when Blocked => BlockingTaskId == TaskId ? "上次执行的退出状态待核实" : "负责人的另一项执行退出状态待核实",
         "queued" => "已批准，正在排队",
         "running" => "正在执行",
         "failed" => Receipt?.Execution is null ? "本次未启动，请释放后重新准备" : "执行失败",

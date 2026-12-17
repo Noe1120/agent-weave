@@ -4,6 +4,9 @@ import { ConnectionRegistry } from "./connection-registry.ts";
 import { retireConnectionGuard } from "./connection-grant-guard.ts";
 import type { WorkspaceService } from "./workspace-service.ts";
 import { reject } from "./workspace-auth.ts";
+import type { OwnerDecision } from "./owner-task-authorizations.ts";
+import type { CodexRuntimeData } from "./codex-runtime.ts";
+import { uuid } from "./adapter-contract.ts";
 
 export interface DraftBinding {
   project: string;
@@ -29,7 +32,7 @@ export interface Attempt extends DraftBinding {
   readGrant: string;
   run: string;
   phase: Phase;
-  outcome?: "finished" | "failed" | "unknown";
+  outcome?: "finished" | "failed" | "unknown" | "interrupted";
 }
 
 export function currentDraft(store: Store, binding: DraftBinding) {
@@ -89,6 +92,8 @@ export function changePhase(store: Store, runtime: string, phase: Phase) {
     !transitions[row.data.phase].includes(phase)
   )
     reject(409, "EXECUTION_INVALID_PHASE");
+  if (phase === "released" && row.data.phase === "running")
+    row.data.outcome = "interrupted";
   row.data.phase = phase;
   if (phase === "finished" || phase === "failed" || phase === "unknown")
     row.data.outcome = phase;
@@ -124,11 +129,94 @@ export function projectionRevision(
   return nextRevision(previous.revision);
 }
 
+/** The adapter can commit exit before the scheduler records the task outcome.
+ * Match the original read-only instance even if its invitation has since expired. */
+function observedNormalExit(store: Store, data: Attempt, epoch: string) {
+  const decision = store.getResource<OwnerDecision>(
+    "owner-task:" + data.runtime,
+  );
+  if (
+    decision?.kind !== "owner_task_authorization" ||
+    decision.project_id !== data.project
+  )
+    return false;
+  const { request, instance_id, state } = decision.data;
+  if (
+    !uuid(instance_id) ||
+    state !== "consumed" ||
+    request?.runtime_id !== data.runtime ||
+    request.target !== data.client ||
+    request.task_id !== data.task ||
+    request.project_id !== data.project
+  )
+    return false;
+  const control = store.getGrant(data.grant),
+    read = store.getGrant(data.readGrant);
+  const binding = read?.connection_constraint;
+  if (
+    !control ||
+    !read ||
+    !binding ||
+    binding.task_id !== data.task ||
+    binding.connection_id !== request.connection_id ||
+    ![control, read].every(
+      (g) =>
+        g.project_id === data.project &&
+        g.run_id === data.run &&
+        g.run_epoch === epoch &&
+        g.member_id === data.member &&
+        g.native_binding === "desktop/" + data.runtime,
+    )
+  )
+    return false;
+  const registration = store.getResource(request.connection_id);
+  if (
+    registration?.kind !== "connection_registration" ||
+    registration.project_id !== data.project ||
+    registration.data.runtime_id !== data.runtime ||
+    registration.data.member_id !== data.member ||
+    registration.data.target !== data.client ||
+    registration.data.configuration_fingerprint !==
+      request.configuration_fingerprint
+  )
+    return false;
+  if (data.client === "deepseek_harness") {
+    const { dsh_execution: receipt, dsh_exit: exit } = decision.data;
+    return (
+      receipt?.state === "closed" &&
+      receipt.exit_observed === true &&
+      receipt.fault === null &&
+      exit?.instance_id === instance_id &&
+      exit.code === 0 &&
+      exit.forced === false
+    );
+  }
+  const row = store.getResource<CodexRuntimeData>(data.runtime);
+  if (row?.kind !== "adapter_runtime" || row.project_id !== data.project)
+    return false;
+  const d = row.data;
+  return (
+    d.target === "codex" &&
+    d.mode === "app_server_thread" &&
+    d.source === "official_codex" &&
+    d.grant_id === data.grant &&
+    d.instance_id === instance_id &&
+    d.instruction_task_id === data.task &&
+    d.configuration_fingerprint === request.configuration_fingerprint &&
+    d.state === "closed" &&
+    d.fault === null &&
+    d.exit?.exit_observed === true &&
+    d.exit.code === 0 &&
+    d.exit.forced === false &&
+    d.exit.fault === null
+  );
+}
+
 // Retire credentials even when an exit could not be established. Keep that run blocked.
 export function retireAttempt(
   w: WorkspaceService,
   runtime: string,
-  stopped: boolean,
+  disposition: "stopped" | "unknown" | "recover",
 ) {
   const s = w.store;
   s.transaction(() => {
@@ -142,7 +230,12 @@ export function retireAttempt(
       run.project_id !== data.project
     )
       reject(409, "EXECUTION_RELEASE_INCOMPLETE");
-    if (data.phase === "unknown" || run.state === "unknown") stopped = false;
+    const stopped =
+      data.phase !== "unknown" &&
+      run.state !== "unknown" &&
+      disposition !== "unknown" &&
+      (data.phase !== "running" ||
+        (disposition === "recover" && observedNormalExit(s, data, run.epoch)));
     retireConnectionGuard(s, data.readGrant);
     for (const id of [data.grant, data.readGrant]) {
       const grant = s.getGrant(id);
@@ -166,12 +259,29 @@ export function recoverAttempts(w: WorkspaceService) {
     .all(kind);
   for (const row of rows) {
     const data = w.store.getResource<Attempt>(String(row.id))!.data;
-    retireAttempt(
-      w,
-      data.runtime,
-      data.phase !== "running" && data.phase !== "unknown",
-    );
+    retireAttempt(w, data.runtime, "recover");
   }
+}
+
+export function blockedTask(store: Store, task: string) {
+  const row = store.db
+    .prepare(
+      `SELECT d.project_id, json_extract(r.data,'$.task') AS blocking_task_id
+    FROM workspace_drafts d JOIN resources r ON r.project_id=d.project_id
+    WHERE d.id=? AND r.kind=? AND json_extract(r.data,'$.phase')='unknown'
+      AND (json_extract(r.data,'$.task')=d.id OR json_extract(r.data,'$.member')=d.assignee_id)
+    ORDER BY blocking_task_id=d.id DESC, r.rowid DESC LIMIT 1`,
+    )
+    .get(task, kind);
+  if (row)
+    return {
+      state: "blocked" as const,
+      phase: "unknown" as const,
+      project_id: String(row.project_id),
+      task_id: task,
+      blocking_task_id: String(row.blocking_task_id),
+    };
+  return undefined;
 }
 
 export function hasUnconfirmedExit(store: Store, member: string) {

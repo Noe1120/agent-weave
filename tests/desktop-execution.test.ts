@@ -282,6 +282,49 @@ test("startup retires idle credentials and retains unconfirmed exit barriers", a
   assert.deepEqual(f.launches, []);
 });
 
+test("after restart the owner sees which task blocks a member without restoring credentials", async (t) => {
+  const f = setup(t),
+    lost = f.task(),
+    sibling = f.task(),
+    other = f.task(f.add("other").id);
+  const ref = await f.prepare(lost.id);
+  await f.invite(ref);
+  changePhase(f.store, ref.runtime_id, "queued");
+  changePhase(f.store, ref.runtime_id, "running");
+  recoverAttempts(f.w);
+  await f.engine.dispose();
+  const restarted = new DesktopExecution(f.w, {
+    root: "unused",
+    clientsFile: "unused",
+  });
+  const changes = () =>
+    f.store.db.prepare("SELECT total_changes() AS n").get()!.n;
+  const before = changes();
+  for (const task of [lost, sibling]) {
+    assert.deepEqual(await restarted.progress(f.token, task.id), {
+      state: "blocked",
+      phase: "unknown",
+      project_id: f.project_id,
+      task_id: task.id,
+      blocking_task_id: lost.id,
+    });
+  }
+  assert.deepEqual(await restarted.progress(f.token, other.id), {
+    state: "idle",
+  });
+  await assert.rejects(
+    restarted.progress("invalid", lost.id),
+    /SESSION_REQUIRED/,
+  );
+  await assert.rejects(
+    restarted.release(f.token, f.csrf, ref),
+    /NOT_FOUND_OR_DENIED/,
+  );
+  assert.equal(changes(), before);
+  assert.deepEqual(f.launches, []);
+  await restarted.dispose();
+});
+
 test("archive after invite prevents approval and launch", async (t) => {
   const f = setup(t),
     task = f.task(),

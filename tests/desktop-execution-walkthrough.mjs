@@ -20,6 +20,11 @@ import { WorkspaceService } from "../dist/packages/service/src/workspace-service
 import { createServer } from "../dist/packages/service/src/http.js";
 import { listenLoopback } from "../dist/packages/service/src/loopback-listener.js";
 import { DesktopExecution } from "../dist/packages/service/src/desktop-execution.js";
+import {
+  recoverAttempts,
+  attempt,
+} from "../dist/packages/service/src/desktop-attempt.js";
+import { OwnerTaskAuthorizations } from "../dist/packages/service/src/owner-task-authorizations.js";
 
 const temp = tempWorkspace();
 const store = new Store(join(temp.directory, "core.sqlite"));
@@ -72,6 +77,73 @@ const execution = new DesktopExecution(w, {
 w.execution = execution;
 const server = createServer(new CoreService(store), w);
 const report = { qualification: "COMPILED_SYNTHETIC_DESKTOP_EXECUTION" };
+// Snapshot the synthetic receipts at the boundary between the adapter's
+// durable close and the scheduler's final outcome, leaving the live DB alone.
+async function checkRestart(view, fault) {
+  const file = join(temp.directory, randomUUID() + ".sqlite");
+  store.db.prepare("VACUUM INTO ?").run(file);
+  const snapshot = new Store(file);
+  const id = view.runtime_id;
+  const row = attempt(snapshot, id);
+  row.data.phase = "running";
+  delete row.data.outcome;
+  snapshot.putResource(row);
+  if (fault) {
+    const decision = snapshot.getResource("owner-task:" + id);
+    if (fault === "fingerprint")
+      decision.data.request.configuration_fingerprint = "0".repeat(64);
+    if (fault === "instance") decision.data.instance_id = randomUUID();
+    if (fault === "legacy") delete decision.data.dsh_exit;
+    if (fault === "forced") {
+      if (view.target === "codex") {
+        const runtime = snapshot.getResource(id);
+        runtime.data.exit.forced = true;
+        snapshot.putResource(runtime);
+      } else decision.data.dsh_exit.forced = true;
+    }
+    if (fault === "epoch") {
+      const grant = snapshot.getGrant(row.data.readGrant);
+      snapshot.updateGrant({ ...grant, run_epoch: "2" });
+    }
+    snapshot.putResource(decision);
+  }
+  snapshot.close();
+  const reopened = new Store(file);
+  const workspace = new WorkspaceService(reopened);
+  const engine = new DesktopExecution(workspace, {
+    root: join(temp.directory, "recovered"),
+    clientsFile: w.clientsFile,
+  });
+  try {
+    recoverAttempts(workspace);
+    const { token } = workspace.auth.pair(workspace.auth.newPairing().code);
+    const changes = () =>
+      reopened.db.prepare("SELECT total_changes() n").get().n;
+    const before = changes();
+    recoverAttempts(workspace);
+    const status = await engine.progress(token, view.task_id);
+    const decision = new OwnerTaskAuthorizations(workspace).read(
+      token,
+      view.project_id,
+      id,
+    );
+    assert.equal(changes(), before);
+    assert.equal(reopened.getGrant(row.data.grant).state, "revoked");
+    assert.equal(reopened.getGrant(row.data.readGrant).state, "revoked");
+    assert.equal(
+      reopened.getRun(row.data.run).state,
+      fault ? "unknown" : "closed",
+      fault,
+    );
+    assert.equal(status.state, fault ? "blocked" : "idle", fault);
+    assert.equal(decision.outcome, fault ? "unknown" : "interrupted", fault);
+    if (!fault) assert.equal(decision.execution.exit_observed, true);
+    assert.ok(!existsSync(join(temp.directory, "recovered")));
+  } finally {
+    await engine.dispose();
+    reopened.close();
+  }
+}
 try {
   await listenLoopback(server);
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -280,6 +352,9 @@ try {
   assert.equal(report.task_reads, 1);
   report.launches = launcherFacts.launches;
   assert.equal(launcherFacts.launches, 1);
+  await checkRestart(current);
+  for (const fault of ["fingerprint", "instance", "forced", "epoch"])
+    await checkRestart(current, fault);
   assert.equal((await run()).body.code, "EXECUTION_ALREADY_STARTED");
   const listed = (await call(`projects/${project.id}/task-authorizations`)).body
     .data;
@@ -396,6 +471,10 @@ try {
     ).body.data;
   }
   assert.equal(dshView.phase, "finished");
+  await checkRestart(dshView);
+  for (const fault of ["fingerprint", "instance", "forced", "legacy", "epoch"])
+    await checkRestart(dshView, fault);
+  report.restart_checks = ["codex", "deepseek_harness"];
   const dshDone = (await call("execution/release", dshId)).body.data.report;
   assert.equal(dshDone.launch_attempts_after_prepare, 0);
   assert.equal(dshDone.launch_attempts, 1);

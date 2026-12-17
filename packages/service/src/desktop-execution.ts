@@ -16,6 +16,7 @@ import { loadPinned, type PinnedClient } from "./pinned-clients.ts";
 import { reject } from "./workspace-auth.ts";
 import { uuid } from "./adapter-contract.ts";
 import {
+  blockedTask,
   changePhase,
   createAttempt,
   currentDraft,
@@ -158,7 +159,7 @@ export class DesktopExecution {
     )
       reject(400, "INVALID_REQUEST");
     const p = this.findTask(task);
-    if (!p) return { state: "idle" as const };
+    if (!p) return this.view(owner, task);
     if (
       since === p.runtime + ":" + p.phase &&
       (p.phase === "queued" || p.phase === "running")
@@ -190,7 +191,12 @@ export class DesktopExecution {
   view(owner: string, task?: string) {
     this.w.auth.authorize(owner);
     const p = this.findTask(task);
-    if (!p) return { state: "idle" as const };
+    if (!p)
+      return (
+        (task ? blockedTask(this.w.store, task) : undefined) ?? {
+          state: "idle" as const,
+        }
+      );
     // Until the owner approves there is no decision record, which is not an error.
     const started = p.phase !== "prepared" && p.phase !== "invited";
     const receipt = started
@@ -628,7 +634,7 @@ export class DesktopExecution {
         : "failed";
     changePhase(store, p.runtime, phase);
     this.notify(p, phase);
-    if (phase === "unknown") retireAttempt(this.w, p.runtime, false);
+    if (phase === "unknown") retireAttempt(this.w, p.runtime, "unknown");
   }
   async release(owner: string, csrf: string, value: unknown) {
     this.w.auth.authorize(owner, csrf);
@@ -703,7 +709,7 @@ export class DesktopExecution {
           p.phase !== "running";
         return { closed, receipt };
       } finally {
-        retireAttempt(this.w, p.runtime, closed);
+        retireAttempt(this.w, p.runtime, closed ? "stopped" : "unknown");
         for (const wake of p.listeners) wake();
       }
     })();

@@ -27,9 +27,10 @@ export interface DshReceipt {
   exit_observed: boolean;
   fault: string | null;
 }
-interface RecordData {
+export interface OwnerDecision {
   instance_id?: string;
   dsh_execution?: DshReceipt;
+  dsh_exit?: { instance_id: string; code: number | null; forced: boolean };
   request: Approval;
   state: "approved" | "consumed" | "revoked";
   task_revision: string;
@@ -53,7 +54,7 @@ export class OwnerTaskAuthorizations {
     this.w = w;
   }
   private load(runtime: string) {
-    return this.w.store.getResource<RecordData>("owner-task:" + runtime);
+    return this.w.store.getResource<OwnerDecision>("owner-task:" + runtime);
   }
   /** Called inside the controller's synchronous start transaction, before spawn. */
   claim(
@@ -91,7 +92,12 @@ export class OwnerTaskAuthorizations {
     this.w.store.putResource(r);
     return q;
   }
-  finishDsh(runtime: string, instance: string, execution: DshReceipt) {
+  finishDsh(
+    runtime: string,
+    instance: string,
+    execution: DshReceipt,
+    exit?: OwnerDecision["dsh_exit"],
+  ) {
     const r = this.load(runtime);
     if (
       !r ||
@@ -101,6 +107,7 @@ export class OwnerTaskAuthorizations {
     )
       reject(409, "INVALID_RECEIPT");
     r.data.dsh_execution = execution;
+    if (exit) r.data.dsh_exit = exit;
     r.revision = nextRevision(r.revision);
     this.w.store.putResource(r);
   }
@@ -108,7 +115,7 @@ export class OwnerTaskAuthorizations {
     const r = this.load(runtime);
     return !!r && this.view(r).state === "consumed";
   }
-  private view(r: Resource<RecordData>) {
+  private view(r: Resource<OwnerDecision>) {
     const q = r.data.request,
       registration = new ConnectionRegistry(this.w).registered(q.connection_id),
       task = this.w.store.getResource(q.task_id),
@@ -289,7 +296,7 @@ export class OwnerTaskAuthorizations {
         this.w.store.getResource(request.runtime_id)
       )
         reject(409, "AUTHORIZATION_NOT_AVAILABLE");
-      const r: Resource<RecordData> = {
+      const r: Resource<OwnerDecision> = {
         id: "owner-task:" + request.runtime_id,
         project_id: request.project_id,
         kind,

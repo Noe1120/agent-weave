@@ -284,7 +284,19 @@ export async function openOwnerDshTask(options: {
       try {
         await bridge?.abort();
       } finally {
-        decisions.finishDsh(runtime, instance, receipt);
+        decisions.finishDsh(
+          runtime,
+          instance,
+          receipt,
+          receipt.exit_observed && typeof facts.forcedExit === "boolean"
+            ? {
+                instance_id: instance,
+                code:
+                  typeof facts.exitCode === "number" ? facts.exitCode : null,
+                forced: facts.forcedExit,
+              }
+            : undefined,
+        );
       }
     }
   }

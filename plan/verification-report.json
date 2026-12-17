@@ -1478,6 +1478,7 @@
     "W39-DSH-TASK-SESSION.md",
     "W40-CONNECTION-UI-SPEC.md",
     "W41-EXECUTION-ENGINE.md",
+    "W42-EXECUTION-RECOVERY.md",
     "WINDOWS-ISOLATION-DECISION.md",
     "contracts/core.schema.json",
     "contracts/error-mapping.json",
