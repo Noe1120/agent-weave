@@ -8,6 +8,7 @@ import { CoreService } from "./service.ts";
 import { WorkspaceService } from "./workspace-service.ts";
 import { createServer } from "./http.ts";
 import { DesktopExecution } from "./desktop-execution.ts";
+import { recoverAttempts } from "./desktop-attempt.ts";
 const runtime = process.versions.node.split(".").map(Number);
 if (runtime[0] !== 24 || runtime[1]! < 14)
   throw new Error("Requires Node 24.14+ within Node 24");
@@ -40,7 +41,10 @@ function shutdown() {
   if (execution)
     void execution
       .dispose()
-      .catch(() => {})
+      .catch(() => {
+        console.error("EXECUTION_RELEASE_INCOMPLETE");
+        process.exitCode = 1;
+      })
       .finally(finish);
   else finish();
 }
@@ -66,6 +70,7 @@ input.on("line", (line) => {
     mkdirSync(dirname(filename), { recursive: true });
     store = new Store(filename);
     const workspace = new WorkspaceService(store);
+    recoverAttempts(workspace);
     workspace.clientsFile = join(dirname(filename), "clients.json");
     execution = new DesktopExecution(workspace, {
       root: join(dirname(filename), "execution"),

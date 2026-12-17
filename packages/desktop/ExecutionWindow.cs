@@ -28,7 +28,7 @@ public sealed class ExecutionWindow : Window
     readonly Button release = new() { Content = "释放", Margin = new Thickness(0, 0, 8, 0) };
     readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(1) };
     ExecutionView view = new("idle", null, null, null, null, null, null, null, null, null, null);
-    bool busy;
+    bool busy, closed;
     int loadVersion;
     public ExecutionWindow(Window owner, string project, Draft task, Func<IWorkspaceApi> api)
     {
@@ -51,38 +51,44 @@ public sealed class ExecutionWindow : Window
         AutomationProperties.SetAutomationId(error, "ExecutionError"); AutomationProperties.SetLiveSetting(step, AutomationLiveSetting.Polite);
         action.Click += async (_, _) => await Act();
         release.Click += async (_, _) => await Send("execution/release", new { runtime_id = view.RuntimeId });
-        poll.Tick += async (_, _) => { if (!busy && view.Started && view.Receipt?.Execution?.State is null or "unknown") await Load(); };
-        Loaded += async (_, _) => { await Load(); poll.Start(); };
-        Closed += (_, _) => poll.Stop();
+        poll.Tick += async (_, _) => { poll.Stop(); if (!busy && !closed) await Load(true); };
+        Loaded += async (_, _) => await Load();
+        Closed += (_, _) => { closed = true; loadVersion++; poll.Stop(); };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Close(); e.Handled = true; } };
     }
     bool Mine => view.TaskId == task.Id && view.ProjectId == project;
     void Render()
     {
         var other = !view.Idle && !Mine;
-        step.Text = other ? "另一个任务正在使用执行通道" : view.ReportPath is not null ? "已释放" : view.Idle ? "尚未准备" : view.Step;
+        var canPrepare = task is { State: "draft", AssigneeId: not null };
+        step.Text = other ? "任务不匹配" : view.ReportPath is not null ? "已释放" : !view.Idle ? view.Step
+            : canPrepare ? "尚未准备" : "请先恢复任务并指定负责人";
         facts.Text = view.ReportPath is { } path ? "脱敏报告已保存：" + path : view.Idle || other ? "准备只在本机开一个读取入口，不启动客户端。"
             : view.ProfileLine + (view.Reads is { } r ? $" · 已读取任务 {r.Reads} 次" : "");
-        limitRow.Visibility = view.Prepared && view.ConnectionId is not null && Mine ? Visibility.Visible : Visibility.Collapsed;
+        limitRow.Visibility = view.Prepared && !view.Stale && view.ConnectionId is not null && Mine ? Visibility.Visible : Visibility.Collapsed;
         warning.Text = limitRow.Visibility == Visibility.Visible ? "批准后会启动一次该客户端并产生模型费用；只执行一次，失败不会自动重试。用量上限是软上限，金额未知。" : "";
-        (action.Content, action.Visibility) = other ? ("", Visibility.Collapsed)
+        (action.Content, action.Visibility) = other || view.Stale || (view.Idle && !canPrepare) ? ("", Visibility.Collapsed)
             : view.Idle ? ("准备", Visibility.Visible)
             : view.Prepared && view.ConnectionId is null ? ("邀请连接", Visibility.Visible)
             : view.Prepared ? ("批准并执行一次", Visibility.Visible)
             : ("", Visibility.Collapsed);
         release.Visibility = !view.Idle && Mine ? Visibility.Visible : Visibility.Collapsed;
         action.IsEnabled = release.IsEnabled = !busy;
+        poll.Stop();
+        if (!closed && !busy && view.Waiting) poll.Start();
     }
-    async Task Load()
+    async Task Load(bool wait = false)
     {
         var version = ++loadVersion;
         try {
-            var result = await api().GetAsync<ExecutionView>("execution");
+            var path = "execution?task_id=" + task.Id;
+            if (wait && view.Waiting) path += $"&since={view.RuntimeId}:{view.Phase}";
+            var result = await api().GetAsync<ExecutionView>(path);
             if (version != loadVersion) return;
             view = result; error.Text = "";
         }
         catch (Exception ex) { if (version == loadVersion) error.Text = FormWindow.Explain(ex); }
-        Render();
+        if (version == loadVersion) Render();
     }
     Task Act() => view.Idle ? Send("execution/prepare", new { project_id = project, task_id = task.Id })
         : view.ConnectionId is null ? Send("execution/invite", new { runtime_id = view.RuntimeId })
@@ -107,7 +113,9 @@ public sealed class ExecutionWindow : Window
         "DSH_HOST_NOT_CONFIGURED" => "DSH 尚未配置受信任务宿主。",
         "TASK_NEEDS_ACTIVE_ASSIGNEE" => "任务需要分配给一个启用中的成员。",
         "CONNECTION_EXISTS" => "该成员已有有效连接，请先在成员窗口核对并撤销需要替换的连接。",
-        "EXECUTION_ALREADY_PREPARED" => "另一个任务已占用执行通道，先在那个任务上释放。",
+        "EXECUTION_ALREADY_PREPARED" => "此任务已准备。",
+        "TASK_ALREADY_PREPARED" or "EXECUTION_EXIT_UNKNOWN" => "上一次执行的退出状态需要核实。",
+        "EXECUTION_TASK_CHANGED" => "任务或成员已变更，请先释放。",
         "EXECUTION_ALREADY_STARTED" => "这次批准已经用过，不会再执行。",
         "EXECUTION_BUSY" => "上一个操作还没完成。",
         _ => null

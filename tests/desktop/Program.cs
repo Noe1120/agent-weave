@@ -71,6 +71,7 @@ Test("member connection line never presents a registration as online", () =>
         new(Guid.NewGuid().ToString(), "p", member, "codex", "1", state, reason, null, replacedBy, new string('a', 64), created, "", "", "not_connected", "UNVERIFIED");
     Check(ConnectionStatus.Current(M("a"), [C("a", "pending", "INVITATION_PENDING", "1") with { ProjectId="other" }]) is null, "Cross-project invitation selected");
     Check(ConnectionStatus.For(M("a"), []) == "未邀请", "No registration");
+    Check(ConnectionStatus.For(M("a"), [C("a", "registered", "REGISTERED_NOT_CONNECTED", "1") with { RuntimeId = "task-run" }]) == "未邀请", "Execution registration is private to its runtime");
     Check(ConnectionStatus.For(M("a"), [C("a", "pending", "INVITATION_PENDING", "1")]) == "已邀请，待兑换", "Pending invite");
     Check(ConnectionStatus.For(M("a"), [C("a", "registered", "REGISTERED_NOT_CONNECTED", "1")]) == "已登记，未在线", "Registered is not online");
     Check(ConnectionStatus.For(M("a"), [C("a", "expired", "INVITATION_EXPIRED", "1")]) == "邀请已过期", "Expired invite");
@@ -98,6 +99,10 @@ Test("task authorization receipt binds and never reads missing usage as zero", (
     Check(list[1].Line == "已结束 · 用量未记录", "Missing usage is not zero");
     Check(list[2].Line == "已批准，等待执行" && list[2].NeedsOwner, "Approved waits");
     Check(list[3].Line == "状态未知" && list[3].NeedsOwner, "Unknown needs owner");
+    var lost = list[0] with { Execution = list[0].Execution! with { ExitObserved = false } };
+    Check(!lost.Done && lost.NeedsOwner && lost.Line == "退出状态未知", "Exit evidence required");
+    var failed = list[0] with { Outcome = "failed" };
+    Check(!failed.Done && failed.Line == "执行失败", "Invalid reply overrides protocol completion");
     return Task.CompletedTask;
 });
 Test("execution view steps go prepare, invite, run and never skip a step", () =>
@@ -116,6 +121,9 @@ Test("execution view steps go prepare, invite, run and never skip a step", () =>
     Check(connected.Step == "已连接，下一步：批准并执行", "Needs run");
     var started = V("""{"state":"started","project_id":"p","task_id":"t","runtime_id":"r","connection_id":"c","receipt":{"runtime_id":"r","task_id":"t","connection_id":"c","model":"m","soft_tokens":1,"expires_at":"x","state":"consumed","execution":{"state":"closed","turn_state":"completed","tokens":64,"exit_observed":true,"fault":null}}}""");
     Check(started.Started && started.Step == "已完成 · 64 tokens", "Receipt step");
+    Check((connected with { Stale = true }).Step.Contains("释放"), "Changed draft needs release");
+    Check((started with { Phase = "queued" }).Waiting && (started with { Phase = "running" }).Waiting, "Observe active phases");
+    Check(!(started with { Phase = "unknown" }).Waiting, "Unknown requires reconciliation");
     return Task.CompletedTask;
 });
 Test("data path is explicit absolute and stable, instance key ignores case", async () =>

@@ -15,32 +15,40 @@ import type { CodexLauncher } from "./codex-app-server.ts";
 import { loadPinned, type PinnedClient } from "./pinned-clients.ts";
 import { reject } from "./workspace-auth.ts";
 import { uuid } from "./adapter-contract.ts";
+import {
+  changePhase,
+  createAttempt,
+  currentDraft,
+  hasUnconfirmedExit,
+  projectionRevision,
+  retireAttempt,
+  type DraftBinding,
+  type Phase,
+} from "./desktop-attempt.ts";
 import type { Action, Grant, Policy, Resource } from "./domain.ts";
 
 import { openOwnerDshTask, type DshHost } from "./owner-dsh-task.ts";
 type Assembly =
-  | (Awaited<ReturnType<typeof openOwnerCodexTask>> & { target: "codex" })
+  | Awaited<ReturnType<typeof openOwnerCodexTask>>
   | Awaited<ReturnType<typeof openOwnerDshTask>>;
 type LauncherFactory = (
   bridge: OwnerTaskBridge,
   dataRoot: string,
   pin: PinnedClient,
 ) => CodexLauncher;
-interface Prepared {
-  project: string;
-  member: string;
-  task: string;
+interface Prepared extends DraftBinding {
   runtime: string;
   scope: string;
   token: string;
   clientVersion: string;
-  grant: string;
-  run: string;
   assembly: Assembly;
   connection?: { id: string; token: string };
-  started: boolean;
+  phase: Phase;
+  work?: Promise<void>;
+  listeners: Set<() => void>;
   facts: {
     launches: number;
+    launched: boolean;
     turnCount: number | "UNKNOWN";
     rejectedRuns: number;
     exitCode: number | "UNKNOWN";
@@ -50,8 +58,11 @@ interface Prepared {
     writes: number;
     replyMatches: boolean | "UNKNOWN";
   };
-  releasePending?: boolean;
-  closing?: Promise<void>;
+  releasing?: boolean;
+  closing?: Promise<{
+    closed: boolean;
+    receipt: ReturnType<OwnerTaskAuthorizations["inspect"]> | null;
+  }>;
 }
 const controlActions: Action[] = [
   "adapter_configure",
@@ -72,7 +83,7 @@ function fields(value: unknown, keys: string[]) {
 }
 
 /**
- * Owner-initiated execution for one task at a time. Preparing opens the
+ * Each task owns its own assembly. Preparing opens the
  * trusted assembly (a loopback read gate) and launches nothing; only an
  * explicit approve-and-run starts the pinned client, once, with no retry.
  */
@@ -83,8 +94,13 @@ export class DesktopExecution {
   private readonly clientsFile: string;
   private readonly factory: LauncherFactory;
   private readonly dshHost: DshHost | undefined;
-  private prepared: Prepared | undefined;
-  private busy = false;
+  private readonly instances = new Map<string, Prepared>();
+  private readonly pending = new Map<string, Promise<unknown>>();
+  private readonly queue: Prepared[] = [];
+  private queueCheck: NodeJS.Timeout | undefined;
+  private readonly activeMembers = new Set<string>();
+  private readonly concurrency: number;
+  private disposed = false;
   constructor(
     w: WorkspaceService,
     options: {
@@ -92,48 +108,98 @@ export class DesktopExecution {
       clientsFile: string;
       launcher?: LauncherFactory;
       dshHost?: DshHost;
+      concurrency?: number;
     },
   ) {
     this.w = w;
+    this.concurrency = options.concurrency ?? 1;
+    if (
+      !Number.isSafeInteger(this.concurrency) ||
+      this.concurrency < 1 ||
+      this.concurrency > 8
+    )
+      throw new RangeError("EXECUTION_CONCURRENCY");
     this.dshHost = options.dshHost;
     this.core = new CoreService(w.store, w.now);
     this.root = resolve(options.root);
     this.clientsFile = options.clientsFile;
     this.factory = options.launcher ?? officialLauncher;
   }
-  private async exclusive<T>(work: () => Promise<T>): Promise<T> {
-    if (this.busy) reject(409, "EXECUTION_BUSY");
-    this.busy = true;
+  private async exclusive<T>(key: string, work: () => Promise<T>): Promise<T> {
+    if (this.disposed) reject(409, "EXECUTION_CLOSING");
+    if (this.pending.has(key)) reject(409, "EXECUTION_BUSY");
+    const operation = work();
+    this.pending.set(key, operation);
     try {
-      return await work();
+      return await operation;
     } finally {
-      this.busy = false;
+      this.pending.delete(key);
     }
   }
-  progress(owner: string) {
-    if (!this.prepared) return this.view(owner);
+  private findTask(task?: string) {
+    if (!task && this.instances.size > 1) reject(400, "TASK_ID_REQUIRED");
+    for (const p of this.instances.values())
+      if (!task || p.task === task) return p;
+    return undefined;
+  }
+  async progress(
+    owner: string,
+    task?: string,
+    since?: string,
+    signal?: AbortSignal,
+  ) {
+    this.w.auth.authorize(owner);
+    if (task !== undefined && !uuid(task)) reject(400, "INVALID_REQUEST");
+    if (
+      since !== undefined &&
+      (!task ||
+        !uuid(since.slice(0, 36)) ||
+        ![":queued", ":running"].includes(since.slice(36)))
+    )
+      reject(400, "INVALID_REQUEST");
+    const p = this.findTask(task);
+    if (!p) return { state: "idle" as const };
+    if (
+      since === p.runtime + ":" + p.phase &&
+      (p.phase === "queued" || p.phase === "running")
+    ) {
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(deadline);
+          signal?.removeEventListener("abort", finish);
+          p.listeners.delete(finish);
+          resolve();
+        };
+        const deadline = setTimeout(finish, 5000);
+        p.listeners.add(finish);
+        signal?.addEventListener("abort", finish, { once: true });
+        if (signal?.aborted) finish();
+      });
+      if (!this.instances.has(p.runtime)) return this.view(owner, task);
+    }
     const changes = () =>
       Number(this.w.store.db.prepare("SELECT total_changes() n").get()!.n);
     const before = changes();
     try {
-      return this.view(owner);
+      return this.view(owner, p.task);
     } finally {
-      if (this.prepared) {
-        this.prepared.facts.queries++;
-        this.prepared.facts.writes += changes() - before;
-      }
+      p.facts.queries++;
+      p.facts.writes += changes() - before;
     }
   }
-  view(owner: string) {
+  view(owner: string, task?: string) {
     this.w.auth.authorize(owner);
-    const p = this.prepared;
+    const p = this.findTask(task);
     if (!p) return { state: "idle" as const };
     // Until the owner approves there is no decision record, which is not an error.
-    const receipt = p.started
+    const started = p.phase !== "prepared" && p.phase !== "invited";
+    const receipt = started
       ? new OwnerTaskAuthorizations(this.w).read(owner, p.project, p.runtime)
       : null;
     return {
-      state: p.started ? ("started" as const) : ("prepared" as const),
+      state: started ? ("started" as const) : ("prepared" as const),
+      phase: p.phase,
+      stale: !currentDraft(this.w.store, p),
       project_id: p.project,
       task_id: p.task,
       member_id: p.member,
@@ -152,17 +218,19 @@ export class DesktopExecution {
     this.w.auth.authorize(owner, csrf);
     const q = fields(value, ["project_id", "task_id"]);
     if (!uuid(q.project_id) || !uuid(q.task_id)) reject(400, "INVALID_REQUEST");
-    return this.exclusive(async () => {
-      if (this.prepared) reject(409, "EXECUTION_ALREADY_PREPARED");
+    return this.exclusive(q.task_id, async () => {
       const project = q.project_id as string,
         task = q.task_id as string;
+      if (this.findTask(task)) reject(409, "EXECUTION_ALREADY_PREPARED");
       const draft = this.w.store.db
         .prepare(
-          "SELECT d.assignee_id member, d.state, m.client, m.state member_state FROM workspace_drafts d LEFT JOIN workspace_members m ON m.id=d.assignee_id WHERE d.id=? AND d.project_id=?",
+          "SELECT d.assignee_id member, d.state, d.revision, m.client, m.revision member_revision, m.state member_state FROM workspace_drafts d LEFT JOIN workspace_members m ON m.id=d.assignee_id AND m.project_id=d.project_id WHERE d.id=? AND d.project_id=?",
         )
         .get(task, project) as
         | {
             member: string | null;
+            revision: string;
+            member_revision: string;
             state: string;
             client: string | null;
             member_state: string | null;
@@ -186,6 +254,7 @@ export class DesktopExecution {
       const dataRoot = join(this.root, ids.runtime);
       const facts: Prepared["facts"] = {
         launches: 0,
+        launched: false,
         turnCount: 0,
         rejectedRuns: 0,
         exitCode: "UNKNOWN",
@@ -212,97 +281,98 @@ export class DesktopExecution {
             id: ids.readGrant,
             resource_ids: [task, ids.acceptance],
           },
-          connection: () => this.prepared?.connection,
+          connection: () => this.instances.get(ids.runtime)?.connection,
           host: this.dshHost!,
           facts,
         });
       } else
-        assembly = {
-          target: "codex",
-          ...(await openOwnerCodexTask({
-            core: this.core,
-            workspace: this.w,
-            project_id: project,
-            task_id: task,
-            readGrant: {
-              id: ids.readGrant,
-              resource_ids: [task, ids.acceptance],
-            },
-            connectionToken: () => this.prepared?.connection?.token ?? "",
-            bridgeDataRoot: join(dataRoot, "bridge"),
-            egress: {
-              provider_fingerprint: createHash("sha256")
-                .update(
-                  JSON.stringify([
-                    pin.client.provider_id,
-                    pin.client.route,
-                    pin.client.model,
-                  ]),
-                )
-                .digest("hex"),
-              expires_at: new Date(this.w.now() + 300000).toISOString(),
-            },
-            launcher: (bridge) => {
-              const launcher = this.factory(
-                bridge,
-                join(dataRoot, "client"),
-                pin.client,
-              );
-              return {
-                ...launcher,
-                async launch(allowed) {
-                  facts.launches++;
-                  facts.turnCount = "UNKNOWN";
-                  const handle = await launcher.launch(allowed);
-                  void handle.closed.then(
-                    (exit) => {
-                      facts.turnCount = exit.statistics.generation;
-                      if (exit.exit_observed) {
-                        facts.exitCode = exit.code ?? "UNKNOWN";
-                        facts.forcedExit = exit.forced;
-                      }
-                      const reply = exit.statistics.turn?.last_agent_message;
-                      if (reply != null)
-                        facts.replyMatches =
-                          reply.includes(task) && /\bdraft\b/.test(reply);
-                    },
-                    () => {
-                      facts.replyMatches = "UNKNOWN";
-                    },
-                  );
-                  return handle;
-                },
-              };
-            },
-            controller: { now: this.w.now, monitorMs: 250, turnMs: 150000 },
-          })),
-        };
+        assembly = await openOwnerCodexTask({
+          core: this.core,
+          workspace: this.w,
+          project_id: project,
+          task_id: task,
+          readGrant: {
+            id: ids.readGrant,
+            resource_ids: [task, ids.acceptance],
+          },
+          connectionToken: () =>
+            this.instances.get(ids.runtime)?.connection?.token ?? "",
+          bridgeDataRoot: join(dataRoot, "bridge"),
+          egress: {
+            provider_fingerprint: createHash("sha256")
+              .update(
+                JSON.stringify([
+                  pin.client.provider_id,
+                  pin.client.route,
+                  pin.client.model,
+                ]),
+              )
+              .digest("hex"),
+            expires_at: new Date(this.w.now() + 300000).toISOString(),
+          },
+          launcher: (bridge) => {
+            const launcher = this.factory(
+              bridge,
+              join(dataRoot, "client"),
+              pin.client,
+            );
+            return {
+              ...launcher,
+              async launch(allowed) {
+                facts.launches++;
+                facts.turnCount = "UNKNOWN";
+                const handle = await launcher.launch(allowed);
+                facts.launched = true;
+                void handle.closed.then(
+                  (exit) => {
+                    facts.turnCount = exit.statistics.generation;
+                    if (exit.exit_observed) {
+                      facts.exitCode = exit.code ?? "UNKNOWN";
+                      facts.forcedExit = exit.forced;
+                    }
+                    const reply = exit.statistics.turn?.last_agent_message;
+                    if (reply != null)
+                      facts.replyMatches =
+                        reply.includes(task) && /\bdraft\b/.test(reply);
+                  },
+                  () => {
+                    facts.replyMatches = "UNKNOWN";
+                  },
+                );
+                return handle;
+              },
+            };
+          },
+          controller: { now: this.w.now, monitorMs: 250, turnMs: 150000 },
+        });
       try {
         this.w.auth.authorize(owner, csrf);
-        const control = this.provision(
-          project,
-          draft.member,
-          task,
-          ids,
-          draft.client,
-        );
-        facts.preparedLaunches = facts.launches;
-        this.prepared = {
-          facts,
+        if (this.disposed) reject(409, "EXECUTION_CLOSING");
+        const binding: DraftBinding = {
           project,
           member: draft.member,
           task,
+          client: draft.client,
+          draftRevision: draft.revision,
+          memberRevision: draft.member_revision,
+        };
+        const control = this.provision(binding, ids);
+        facts.preparedLaunches = facts.launches;
+        this.instances.set(ids.runtime, {
+          facts,
+          ...binding,
           runtime: ids.runtime,
           ...control,
           assembly,
           clientVersion: pin.client.client_version,
-          started: false,
-        };
+          phase: "prepared",
+          listeners: new Set(),
+        });
       } catch (error) {
         await assembly.close();
         throw error;
       }
-      return this.view(owner);
+      return this.view(owner, task);
     });
   }
   /**
@@ -311,13 +381,11 @@ export class DesktopExecution {
    * this one task. It never reaches the client; the bridge holds only the gate.
    */
   private provision(
-    project: string,
-    member: string,
-    task: string,
+    binding: DraftBinding,
     ids: { runtime: string; readGrant: string; acceptance: string },
-    client: string,
   ) {
     const s = this.w.store,
+      { project, member, task } = binding,
       { runtime, readGrant, acceptance } = ids,
       scope = randomUUID(),
       run = randomUUID(),
@@ -326,14 +394,8 @@ export class DesktopExecution {
       domain = project + ":desktop-execution";
     const resources = [task, acceptance, scope, runtime];
     return s.transaction(() => {
-      if (
-        !s.db
-          .prepare(
-            "SELECT 1 FROM workspace_drafts d JOIN workspace_members m ON m.id=d.assignee_id AND m.project_id=d.project_id WHERE d.id=? AND d.project_id=? AND d.state='draft' AND m.id=? AND m.state='active' AND m.client=?",
-          )
-          .get(task, project, member, client)
-      )
-        reject(409, "TASK_NEEDS_ACTIVE_ASSIGNEE");
+      if (!currentDraft(s, binding)) reject(409, "EXECUTION_TASK_CHANGED");
+      const revision = projectionRevision(s, project, s.getResource(task));
       s.putRun({
         id: run,
         project_id: project,
@@ -367,8 +429,14 @@ export class DesktopExecution {
         expires_at: new Date(this.w.now() + 900000).toISOString(),
       };
       const token = s.issueGrant(g);
-      const existing = s.getResource(task);
-      if (existing) reject(409, "TASK_ALREADY_PREPARED");
+      createAttempt(s, {
+        ...binding,
+        runtime,
+        grant,
+        readGrant,
+        run,
+        phase: "prepared",
+      });
       // The resource projection carries only status and references, never the draft's text.
       s.putResource({
         id: acceptance,
@@ -384,7 +452,7 @@ export class DesktopExecution {
         id: task,
         project_id: project,
         kind: "task",
-        revision: "1",
+        revision,
         domain,
         acl: [grant, readGrant],
         dependencies: [acceptance],
@@ -406,54 +474,38 @@ export class DesktopExecution {
         dependencies: [task, acceptance],
         data: { task_ids: [task], evidence_ids: [] },
       });
-      return { scope, token, run, grant };
+      return { scope, token };
     });
   }
-  private retire(ids: { run: string; grant: string }) {
-    const s = this.w.store;
-    s.transaction(() => {
-      const g = s.getGrant(ids.grant);
-      if (g) s.updateGrant({ ...g, state: "revoked" });
-      const r = s.getRun(ids.run);
-      if (r) s.putRun({ ...r, state: "closed" });
-    });
+  private notify(p: Prepared, phase: Phase) {
+    p.phase = phase;
+    for (const wake of p.listeners) wake();
   }
-  invite(owner: string, csrf: string, value: unknown) {
+  async invite(owner: string, csrf: string, value: unknown) {
     this.w.auth.authorize(owner, csrf);
     fields(value, ["runtime_id"]);
-    return this.exclusive(async () => {
-      const p = this.current(value);
-      if (p.releasePending) reject(409, "EXECUTION_CLOSING");
+    const p = this.current(value);
+    return this.exclusive(p.task, async () => {
+      if (p.releasing) reject(409, "EXECUTION_CLOSING");
       if (p.connection) reject(409, "CONNECTION_EXISTS");
-      const reg = new ConnectionRegistry(this.w);
-      const member = this.w.store.db
-        .prepare(
-          "SELECT revision FROM workspace_members WHERE id=? AND project_id=?",
-        )
-        .get(p.member, p.project) as { revision: string } | undefined;
-      if (!member) reject(404, "NOT_FOUND_OR_DENIED");
-      const fp = p.assembly.launcher.fingerprint;
-      const invite = reg.invite(owner, csrf, {
-        project_id: p.project,
-        member_id: p.member,
-        action_id: randomUUID(),
-        expected_member_revision: member.revision,
-        configuration_fingerprint: fp,
+      p.connection = this.w.store.transaction(() => {
+        if (!currentDraft(this.w.store, p))
+          reject(409, "EXECUTION_TASK_CHANGED");
+        const registration = new ConnectionRegistry(this.w).registerExecution(
+          p.project,
+          p.member,
+          p.memberRevision,
+          p.runtime,
+          p.assembly.launcher.fingerprint,
+        );
+        changePhase(this.w.store, p.runtime, "invited");
+        return registration;
       });
-      // The platform redeems for its own owned instance; the invitation never leaves this process.
-      const redeemed = reg.redeem(invite.invitation_token, {
-        connection_id: invite.connection_id,
-        action_id: randomUUID(),
-        configuration_fingerprint: fp,
-      });
-      p.connection = {
-        id: redeemed.connection_id,
-        token: redeemed.connection_token,
-      };
-      return this.view(owner);
+      this.notify(p, "invited");
+      return this.view(owner, p.task);
     });
   }
-  run(owner: string, csrf: string, value: unknown) {
+  async run(owner: string, csrf: string, value: unknown) {
     this.w.auth.authorize(owner, csrf);
     const q = fields(value, ["runtime_id", "soft_tokens"]);
     if (
@@ -463,69 +515,132 @@ export class DesktopExecution {
       q.soft_tokens > 30000
     )
       reject(400, "INVALID_REQUEST");
-    return this.exclusive(async () => {
-      const p = this.current(value);
-      if (p.releasePending) reject(409, "EXECUTION_CLOSING");
+    const p = this.current(value);
+    return this.exclusive(p.task, async () => {
+      if (p.releasing) reject(409, "EXECUTION_CLOSING");
       if (!p.connection) reject(409, "CONNECTION_REQUIRED");
-      if (p.started) {
+      if (p.phase !== "invited") {
         p.facts.rejectedRuns++;
         reject(409, "EXECUTION_ALREADY_STARTED");
       }
+      if (!currentDraft(this.w.store, p)) reject(409, "EXECUTION_TASK_CHANGED");
+      if (hasUnconfirmedExit(this.w.store, p.member))
+        reject(409, "EXECUTION_EXIT_UNKNOWN");
       const profile = p.assembly.launcher.taskProfile;
       if (!profile) reject(409, "CLIENT_NOT_PINNED");
-      new OwnerTaskAuthorizations(this.w).approve(owner, csrf, {
-        project_id: p.project,
-        runtime_id: p.runtime,
-        task_id: p.task,
-        connection_id: p.connection.id,
-        target: p.assembly.target,
-        configuration_fingerprint: p.assembly.launcher.fingerprint,
-        route: profile.route,
-        model: profile.model,
-        soft_tokens: q.soft_tokens,
-        expires_at: new Date(this.w.now() + 240000).toISOString(),
-      });
-      // Marked before start: a failed launch consumes the approval and is never retried.
-      p.started = true;
-      if (p.assembly.target === "deepseek_harness") {
-        await p.assembly.execute(p.token);
-        return this.view(owner);
-      }
-      const gw = p.assembly.gateway;
-      await gw.command(p.token, "codex", "start", {
-        project_id: p.project,
-        runtime_id: p.runtime,
-        scope_id: p.scope,
-        action_id: randomUUID(),
-        expected_revision: "0",
-        configuration_fingerprint: p.assembly.launcher.fingerprint,
-      });
-      const live = gw.read(p.token, p.project, p.runtime);
-      if (live.state === "ready")
-        await gw.command(p.token, "codex", "approved-turn", {
+      new OwnerTaskAuthorizations(this.w).approve(
+        owner,
+        csrf,
+        {
           project_id: p.project,
           runtime_id: p.runtime,
           task_id: p.task,
-          action_id: randomUUID(),
-          expected_revision: live.revision,
-          instruction_profile: "synthetic_task_get/1",
-        });
-      return this.view(owner);
+          connection_id: p.connection.id,
+          target: p.assembly.target,
+          configuration_fingerprint: p.assembly.launcher.fingerprint,
+          route: profile.route,
+          model: profile.model,
+          soft_tokens: q.soft_tokens,
+          expires_at: new Date(this.w.now() + 240000).toISOString(),
+        },
+        p.runtime,
+      );
+      this.notify(p, "queued");
+      this.queue.push(p);
+      this.pump();
+      return this.view(owner, p.task);
     });
   }
-  release(owner: string, csrf: string, value: unknown) {
+  private pump() {
+    clearTimeout(this.queueCheck);
+    while (!this.disposed && this.activeMembers.size < this.concurrency) {
+      const index = this.queue.findIndex(
+        (item) => !this.activeMembers.has(item.member),
+      );
+      if (index < 0) break;
+      const p = this.queue.splice(index, 1)[0]!;
+      this.activeMembers.add(p.member);
+      p.work = this.execute(p)
+        .catch(() => {
+          // Persistence or lifecycle failure. Never dispatch this member again without recovery.
+          this.notify(p, "unknown");
+          console.error("DESKTOP_EXECUTION_UNCONFIRMED");
+        })
+        .finally(() => {
+          if (p.phase !== "unknown") this.activeMembers.delete(p.member);
+          this.pump();
+        });
+    }
+    // A blocked slot may outlive the next approval, even with the window closed.
+    if (!this.disposed && this.queue.length) {
+      this.queueCheck = setTimeout(() => this.checkWaiting(), 1000);
+    }
+  }
+  private checkWaiting() {
+    const decisions = new OwnerTaskAuthorizations(this.w);
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      const p = this.queue[i]!;
+      try {
+        if (decisions.inspect(p.project, p.runtime).state === "approved")
+          continue;
+        changePhase(this.w.store, p.runtime, "failed");
+        this.notify(p, "failed");
+      } catch {
+        this.notify(p, "unknown");
+        console.error("DESKTOP_QUEUE_CHECK_FAILED");
+      }
+      this.queue.splice(i, 1);
+    }
+    this.pump();
+  }
+  private async execute(p: Prepared) {
+    const decisions = new OwnerTaskAuthorizations(this.w);
+    const store = this.w.store;
+    if (
+      decisions.inspect(p.project, p.runtime).state !== "approved" ||
+      hasUnconfirmedExit(store, p.member)
+    ) {
+      changePhase(store, p.runtime, "failed");
+      this.notify(p, "failed");
+      return;
+    }
+    changePhase(store, p.runtime, "running");
+    this.notify(p, "running");
+    let commandFailed = false;
+    try {
+      await p.assembly.execute(p.token, p.runtime, p.scope);
+    } catch {
+      commandFailed = true;
+    }
+    const receipt = decisions.inspect(p.project, p.runtime).execution;
+    const success =
+      !commandFailed &&
+      receipt?.state === "closed" &&
+      receipt.turn_state === "completed" &&
+      receipt.exit_observed &&
+      !receipt.fault &&
+      p.assembly.reads().reads === 1 &&
+      p.facts.replyMatches === true;
+    const phase = success
+      ? "finished"
+      : p.facts.launched && !receipt?.exit_observed
+        ? "unknown"
+        : "failed";
+    changePhase(store, p.runtime, phase);
+    this.notify(p, phase);
+    if (phase === "unknown") retireAttempt(this.w, p.runtime, false);
+  }
+  async release(owner: string, csrf: string, value: unknown) {
     this.w.auth.authorize(owner, csrf);
     fields(value, ["runtime_id"]);
-    return this.exclusive(async () => {
-      const p = this.current(value);
-      p.releasePending = true;
-      const closed = await this.close(p).then(
-        () => true,
-        () => false,
-      );
-      const receipt = p.started
-        ? new OwnerTaskAuthorizations(this.w).read(owner, p.project, p.runtime)
-        : null;
+    const p = this.current(value);
+    return this.exclusive(p.task, async () => {
+      if (p.phase === "queued")
+        new OwnerTaskAuthorizations(this.w).revoke(owner, csrf, {
+          project_id: p.project,
+          runtime_id: p.runtime,
+        });
+      const { closed, receipt } = await this.close(p);
       const root = assertLocalRoot(join(this.root, p.runtime));
       const report = {
         release_completed: closed,
@@ -559,29 +674,52 @@ export class DesktopExecution {
       });
       await rename(temporary, path);
       if (!closed) reject(409, "EXECUTION_RELEASE_INCOMPLETE");
-      this.prepared = undefined;
+      this.instances.delete(p.runtime);
+      for (const wake of p.listeners) wake();
       return { state: "idle" as const, report, report_path: path };
     });
   }
   private current(value: unknown) {
     const id = (value as { runtime_id: unknown }).runtime_id;
-    if (!uuid(id) || this.prepared?.runtime !== id)
-      reject(404, "NOT_FOUND_OR_DENIED");
-    return this.prepared!;
+    const p = uuid(id) ? this.instances.get(id) : undefined;
+    if (!p) reject(404, "NOT_FOUND_OR_DENIED");
+    return p;
   }
   private close(p: Prepared) {
+    p.releasing = true;
+    const index = this.queue.indexOf(p);
+    if (index >= 0) this.queue.splice(index, 1);
     p.closing ??= (async () => {
+      let closed = false;
       try {
-        await p.assembly.close();
+        const settled = await Promise.allSettled([p.assembly.close(), p.work]);
+        const receipt =
+          p.phase === "prepared" || p.phase === "invited"
+            ? null
+            : new OwnerTaskAuthorizations(this.w).inspect(p.project, p.runtime);
+        closed =
+          settled.every((r) => r.status === "fulfilled") &&
+          p.phase !== "unknown" &&
+          p.phase !== "running";
+        return { closed, receipt };
       } finally {
-        this.retire(p);
+        retireAttempt(this.w, p.runtime, closed);
+        for (const wake of p.listeners) wake();
       }
     })();
     return p.closing;
   }
-  /** Service shutdown: release whatever is prepared; never leaves an owned client running. */
+  /** Drain pending operations and retire each assembly, without starting queued work. */
   async dispose() {
-    if (this.prepared) await this.close(this.prepared);
+    this.disposed = true;
+    clearTimeout(this.queueCheck);
+    await Promise.allSettled(this.pending.values());
+    const results = await Promise.allSettled(
+      Array.from(this.instances.values(), (p) => this.close(p)),
+    );
+    this.instances.clear();
+    if (results.some((r) => r.status === "rejected" || !r.value.closed))
+      throw Error("EXECUTION_RELEASE_INCOMPLETE");
   }
 }
 

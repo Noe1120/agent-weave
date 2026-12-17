@@ -2,6 +2,7 @@ import { canonical, nextRevision, type Resource } from "./domain.ts";
 import { fingerprint, uuid } from "./adapter-contract.ts";
 import { reject } from "./workspace-auth.ts";
 import { ConnectionRegistry } from "./connection-registry.ts";
+import { attempt, currentDraft, changePhase } from "./desktop-attempt.ts";
 import type { WorkspaceService } from "./workspace-service.ts";
 import type { CodexRuntimeData } from "./codex-runtime.ts";
 
@@ -110,13 +111,19 @@ export class OwnerTaskAuthorizations {
   private view(r: Resource<RecordData>) {
     const q = r.data.request,
       registration = new ConnectionRegistry(this.w).registered(q.connection_id),
-      task = this.w.store.getResource(q.task_id);
+      task = this.w.store.getResource(q.task_id),
+      desktop = attempt(this.w.store, q.runtime_id)?.data;
     const state =
       r.data.state === "revoked"
         ? "revoked"
         : Date.parse(q.expires_at) <= this.w.now()
           ? "expired"
           : !registration ||
+              (desktop &&
+                (!currentDraft(this.w.store, desktop) ||
+                  registration.runtime_id !== q.runtime_id ||
+                  desktop.task !== q.task_id ||
+                  desktop.member !== registration.member_id)) ||
               registration.project_id !== r.project_id ||
               registration.configuration_fingerprint !==
                 q.configuration_fingerprint ||
@@ -126,23 +133,35 @@ export class OwnerTaskAuthorizations {
               task.revision !== r.data.task_revision
             ? "invalidated"
             : r.data.state;
-    return { ...q, state };
+    return {
+      ...q,
+      state,
+      ...(desktop?.outcome ? { outcome: desktop.outcome } : {}),
+    };
   }
   /** Owner list for one project: every decision with its receipt, newest first; read-only. */
-  list(owner: string, project: string) {
+  list(owner: string, project: string, latest = false) {
     this.w.auth.authorize(owner);
     if (!uuid(project)) reject(400, "INVALID_REQUEST");
     return this.w.store.db
       .prepare(
-        "SELECT id FROM resources WHERE project_id=? AND kind=? ORDER BY rowid DESC LIMIT 200",
+        latest
+          ? `SELECT id FROM resources WHERE rowid IN (
+          SELECT MAX(rowid) FROM resources WHERE project_id=? AND kind=?
+          GROUP BY json_extract(data,'$.request.task_id')) ORDER BY rowid DESC`
+          : "SELECT id FROM resources WHERE project_id=? AND kind=? ORDER BY rowid DESC",
       )
       .all(project, kind)
       .map((row) =>
-        this.read(owner, project, String(row.id).slice("owner-task:".length)),
+        this.inspect(project, String(row.id).slice("owner-task:".length)),
       );
   }
   read(owner: string, project: string, runtime: string) {
     this.w.auth.authorize(owner);
+    return this.inspect(project, runtime);
+  }
+  /** Internal receipt for the trusted scheduler. HTTP callers use read or list. */
+  inspect(project: string, runtime: string) {
     const r = this.load(runtime);
     if (!r || r.project_id !== project) reject(404, "NOT_FOUND_OR_DENIED");
     if (r.data.request.target === "deepseek_harness")
@@ -189,7 +208,12 @@ export class OwnerTaskAuthorizations {
         : null;
     return { ...this.view(r), execution };
   }
-  approve(owner: string, csrf: string, value: unknown) {
+  approve(
+    owner: string,
+    csrf: string,
+    value: unknown,
+    desktopRuntime?: string,
+  ) {
     this.w.auth.authorize(owner, csrf);
     const q = fields(value, [
       "runtime_id",
@@ -239,9 +263,18 @@ export class OwnerTaskAuthorizations {
       const c = new ConnectionRegistry(this.w).registered(
           request.connection_id,
         ),
+        desktop = attempt(this.w.store, request.runtime_id)?.data,
         task = this.w.store.getResource(request.task_id);
       if (
         !c ||
+        desktop?.runtime !== desktopRuntime ||
+        (c.runtime_id !== undefined && c.runtime_id !== request.runtime_id) ||
+        (desktop &&
+          (desktop.phase !== "invited" ||
+            c.runtime_id !== desktop.runtime ||
+            desktop.task !== request.task_id ||
+            desktop.member !== c.member_id ||
+            !currentDraft(this.w.store, desktop))) ||
         c.project_id !== request.project_id ||
         c.target !== request.target ||
         c.configuration_fingerprint !== request.configuration_fingerprint ||
@@ -267,6 +300,7 @@ export class OwnerTaskAuthorizations {
         data: { request, state: "approved", task_revision: task.revision },
       };
       this.w.store.putResource(r);
+      if (desktop) changePhase(this.w.store, desktop.runtime, "queued");
       return this.view(r);
     });
   }

@@ -1182,6 +1182,12 @@ export class CodexRuntimeController {
     }
     return this.turn(token, r);
   }
+  /** Wait on this controller's own handle; command acknowledgement is not completion. */
+  async waitForExit(runtime: string) {
+    const handle = this.owned.get(runtime)?.handle;
+    if (!handle) throw new AdapterFault("CODEX_OWNER_UNKNOWN");
+    await handle.closed;
+  }
   async dispose() {
     this.disposed = true;
     clearInterval(this.monitor);

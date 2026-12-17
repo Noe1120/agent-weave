@@ -220,6 +220,18 @@ try {
     "EXECUTION_ALREADY_PREPARED",
   );
   const runtime = view.runtime_id;
+  assert.equal(
+    (await call(`execution?task_id=${task.id}`)).body.data.runtime_id,
+    runtime,
+  );
+  assert.equal(
+    (await call(`execution?task_id=${task.id}&task_id=${task.id}`)).status,
+    400,
+  );
+  assert.equal(
+    (await call(`execution?task_id=${task.id}&since=bad`)).status,
+    400,
+  );
   const run = () =>
     call("execution/run", { runtime_id: runtime, soft_tokens: 1000 });
   assert.equal((await run()).body.code, "CONNECTION_REQUIRED");
@@ -241,7 +253,10 @@ try {
   assert.equal(ran.status, 200, JSON.stringify(ran.body));
   const deadline = Date.now() + 20000;
   let current = ran.body.data;
-  while (current.receipt.execution?.state !== "closed") {
+  while (
+    current.receipt.execution?.state !== "closed" ||
+    current.phase !== "finished"
+  ) {
     assert.ok(
       Date.now() < deadline,
       "receipt deadline: " + JSON.stringify(current.receipt),
@@ -270,6 +285,11 @@ try {
     .data;
   assert.equal(listed[0].task_id, task.id);
   assert.equal(listed[0].execution.turn_state, "completed");
+  assert.deepEqual(
+    (await call(`projects/${project.id}/task-authorizations?latest=1`)).body
+      .data,
+    [listed[0]],
+  );
   const released = (await call("execution/release", { runtime_id: runtime }))
     .body.data;
   assert.equal(released.state, "idle");
@@ -365,6 +385,17 @@ try {
   const dshRan = await runDsh();
   assert.equal(dshRan.status, 200, JSON.stringify(dshRan.body));
   assert.equal((await runDsh()).body.code, "EXECUTION_ALREADY_STARTED");
+  let dshView = dshRan.body.data;
+  const dshDeadline = Date.now() + 20000;
+  while (["queued", "running"].includes(dshView.phase)) {
+    assert.ok(Date.now() < dshDeadline, "DSH receipt deadline");
+    dshView = (
+      await call(
+        `execution?task_id=${dshTask.id}&since=${dshId.runtime_id}:${dshView.phase}`,
+      )
+    ).body.data;
+  }
+  assert.equal(dshView.phase, "finished");
   const dshDone = (await call("execution/release", dshId)).body.data.report;
   assert.equal(dshDone.launch_attempts_after_prepare, 0);
   assert.equal(dshDone.launch_attempts, 1);

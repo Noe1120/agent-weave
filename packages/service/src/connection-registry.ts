@@ -7,6 +7,7 @@ import { reject } from "./workspace-auth.ts";
 import type { WorkspaceService, Member } from "./workspace-service.ts";
 
 interface Registration {
+  runtime_id?: string;
   member_id: string;
   member_revision: string;
   target: Member["client"];
@@ -100,6 +101,7 @@ export class ConnectionRegistry {
     const { state, reason } = this.status(r);
     return {
       connection_id: r.id,
+      ...(r.data.runtime_id ? { runtime_id: r.data.runtime_id } : {}),
       project_id: r.project_id,
       member_id: r.data.member_id,
       target: r.data.target,
@@ -181,7 +183,50 @@ export class ConnectionRegistry {
       return this.createInvite(q);
     });
   }
-  private createInvite(q: Record<string, unknown>) {
+  /** Only called inside the desktop invite transaction. */
+  registerExecution(
+    project: string,
+    member: string,
+    revision: string,
+    runtime: string,
+    fp: string,
+  ) {
+    if (!uuid(runtime) || !fingerprint(fp)) reject(400, "INVALID_REQUEST");
+    const invitation = this.createInvite(
+      {
+        project_id: project,
+        member_id: member,
+        expected_member_revision: revision,
+        configuration_fingerprint: fp,
+        action_id: randomUUID(),
+      },
+      runtime,
+    );
+    const r = this.load(invitation.connection_id)!;
+    const token = this.credential(r, "connection");
+    r.data.state = "registered";
+    r.data.redeem_action = randomUUID();
+    r.data.connection_hash = digest(token);
+    r.revision = nextRevision(r.revision);
+    this.w.store.putResource(r);
+    return { id: r.id, token };
+  }
+  /** Called inside the execution retirement transaction, including restart recovery. */
+  retireExecution(project: string, runtime: string) {
+    const rows = this.w.store.db
+      .prepare(
+        "SELECT id FROM resources WHERE project_id=? AND kind=? AND json_extract(data,'$.runtime_id')=?",
+      )
+      .all(project, kind, runtime);
+    for (const row of rows) {
+      const r = this.load(String(row.id))!;
+      if (r.data.state === "revoked") continue;
+      r.data.state = "revoked";
+      r.revision = nextRevision(r.revision);
+      this.w.store.putResource(r);
+    }
+  }
+  private createInvite(q: Record<string, unknown>, runtime?: string) {
     const project = q.project_id as string,
       member = q.member_id as string,
       action = q.action_id as string,
@@ -212,9 +257,9 @@ export class ConnectionRegistry {
     }
     const existing = this.w.store.db
       .prepare(
-        "SELECT id FROM resources WHERE kind=? AND project_id=? AND json_extract(data,'$.member_id')=?",
+        "SELECT id FROM resources WHERE kind=? AND project_id=? AND json_extract(data,'$.member_id')=? AND json_extract(data,'$.runtime_id') IS ?",
       )
-      .all(kind, project, member);
+      .all(kind, project, member, runtime ?? null);
     if (
       existing.some((row) =>
         ["pending", "registered"].includes(
@@ -234,6 +279,7 @@ export class ConnectionRegistry {
       dependencies: [],
       data: {
         member_id: member,
+        ...(runtime ? { runtime_id: runtime } : {}),
         member_revision: m.revision,
         target: m.client,
         configuration_fingerprint: fp,
@@ -278,7 +324,7 @@ export class ConnectionRegistry {
     return this.w.store.transaction(() => {
       this.w.auth.authorize(owner, csrf);
       const old = this.load(q.connection_id as string);
-      if (!old || old.project_id !== q.project_id)
+      if (!old || old.data.runtime_id || old.project_id !== q.project_id)
         reject(404, "NOT_FOUND_OR_DENIED");
       const payload = canonical(q);
       if (old.data.replacement_action === q.action_id) {

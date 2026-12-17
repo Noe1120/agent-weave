@@ -331,6 +331,7 @@ test("trusted relay launcher composes into the owner assembly and stays inert un
 test("task read gate refuses before activation, wrong entry token and after close", async (t) => {
   const f = setup(t, () => {});
   const gate = await openTaskReadGate(f.service, f.ids.project, f.ids.task);
+  t.after(() => gate.close());
   const path = `/v1/projects/${f.ids.project}/task/${f.ids.task}`;
   const get = (token: string, at = path) =>
     fetch(gate.origin + at, { headers: { authorization: "Bearer " + token } });
@@ -351,6 +352,8 @@ test("task read gate refuses before activation, wrong entry token and after clos
   assert.equal(ok.status, 200);
   assert.equal(((await ok.json()) as any).data.status, "draft");
   assert.deepEqual(gate.stats(), { activated: true, reads: 1, denied: 3 });
+  assert.equal((await get(gate.entryToken)).status, 404);
+  assert.deepEqual(gate.stats(), { activated: true, reads: 1, denied: 4 });
   await gate.close();
   await assert.rejects(get(gate.entryToken));
 });

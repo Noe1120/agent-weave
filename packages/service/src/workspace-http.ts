@@ -67,7 +67,21 @@ export async function handleWorkspace(
     "^/v1/console/projects/([0-9a-f-]{36})/messages$",
     "i",
   ).exec(path);
-  const allowed = searchRoute ? ["q"] : historyRoute ? ["before"] : [];
+  const authorizations =
+    /^\/v1\/console\/projects\/([0-9a-f-]{36})\/task-authorizations$/i.exec(
+      path,
+    );
+  const allowed = searchRoute
+    ? ["q"]
+    : historyRoute
+      ? ["before"]
+      : req.method !== "GET"
+        ? []
+        : path === "/v1/console/execution"
+          ? ["task_id", "since"]
+          : authorizations
+            ? ["latest"]
+            : [];
   for (const key of url.searchParams.keys())
     if (!allowed.includes(key) || url.searchParams.getAll(key).length !== 1)
       reject(400, "INVALID_REQUEST");
@@ -184,7 +198,15 @@ export async function handleWorkspace(
   w.auth.authorize(token);
   if (path === "/v1/console/execution") {
     if (!w.execution) reject(404, "NOT_FOUND_OR_DENIED");
-    result(res, w.execution.progress(token));
+    const abort = new AbortController();
+    res.once("close", () => abort.abort());
+    const view = await w.execution.progress(
+      token,
+      url.searchParams.get("task_id") ?? undefined,
+      url.searchParams.get("since") ?? undefined,
+      abort.signal,
+    );
+    if (!res.destroyed) result(res, view);
     return true;
   }
   if (path === "/v1/console/clients") {
@@ -197,12 +219,17 @@ export async function handleWorkspace(
     result(res, new ConnectionRegistry(w).list(token, connections[1]!));
     return true;
   }
-  const authorizations =
-    /^\/v1\/console\/projects\/([0-9a-f-]{36})\/task-authorizations$/i.exec(
-      path,
-    );
   if (authorizations) {
-    result(res, new OwnerTaskAuthorizations(w).list(token, authorizations[1]!));
+    const latest = url.searchParams.get("latest");
+    if (latest !== null && latest !== "1") reject(400, "INVALID_REQUEST");
+    result(
+      res,
+      new OwnerTaskAuthorizations(w).list(
+        token,
+        authorizations[1]!,
+        latest === "1",
+      ),
+    );
     return true;
   }
   const authorization =

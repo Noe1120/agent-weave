@@ -8,6 +8,11 @@ const guards = new WeakMap<
   Store,
   Map<string, { snapshot: string; valid: (now: number) => boolean } | null>
 >();
+/** Keep the deny marker, drop the controller and token captured by its verifier. */
+export function retireConnectionGuard(store: Store, grantId: string) {
+  const entries = guards.get(store);
+  if (entries?.has(grantId)) entries.set(grantId, null);
+}
 export function installConnectionGuard(
   store: Store,
   grant: Grant,

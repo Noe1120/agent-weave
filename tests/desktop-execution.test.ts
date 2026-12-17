@@ -1,0 +1,324 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { Store, digest } from "../packages/service/src/store.ts";
+import { WorkspaceService } from "../packages/service/src/workspace-service.ts";
+import { DesktopExecution } from "../packages/service/src/desktop-execution.ts";
+import { ConnectionRegistry } from "../packages/service/src/connection-registry.ts";
+import {
+  attempt,
+  changePhase,
+  recoverAttempts,
+} from "../packages/service/src/desktop-attempt.ts";
+import { OwnerTaskAuthorizations } from "../packages/service/src/owner-task-authorizations.ts";
+import { tempWorkspace } from "./temp.ts";
+
+function setup(t: TestContext, concurrency = 1) {
+  const temp = tempWorkspace(),
+    store = new Store(temp.db);
+  let offset = 0;
+  const w = new WorkspaceService(store, () => Date.now() + offset);
+  const { token, csrf } = w.auth.pair(w.auth.newPairing().code);
+  const cmd = (kind: string, data: object) => {
+    const result = w.command(token, csrf, {
+      kind,
+      action_id: randomUUID(),
+      ...data,
+    });
+    assert.ok("revision" in result);
+    return result;
+  };
+  const project_id = cmd("create_project", {
+    name: "team",
+    description: "",
+  }).id;
+  const add = (name: string) =>
+    cmd("add_member", { project_id, name, role: "test", client: "codex" });
+  const member = add("first");
+  const task = (assignee_id = member.id) =>
+    cmd("create_draft", {
+      project_id,
+      assignee_id,
+      title: "sample",
+      description: "",
+      acceptance: "",
+    });
+  const clientsFile = join(temp.directory, "clients.json");
+  const route = "http://127.0.0.1:1/v1",
+    model = "fixture";
+  writeFileSync(join(temp.directory, "test.bin"), "inert");
+  writeFileSync(
+    clientsFile,
+    JSON.stringify({
+      version: 1,
+      clients: [
+        {
+          target: "codex",
+          client_version: "fixture",
+          installation_root: temp.directory,
+          files: [{ path: "test.bin", sha256: digest("inert") }],
+          route,
+          model,
+        },
+      ],
+    }),
+  );
+  const launches: string[] = [];
+  let unblock!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    unblock = resolve;
+  });
+  const barrier = { promise, resolve: unblock };
+  const options = {
+    root: join(temp.directory, "execution"),
+    clientsFile,
+    concurrency,
+  };
+  const engine = new DesktopExecution(w, {
+    ...options,
+    launcher: (bridge) => ({
+      taskProfile: {
+        route,
+        model,
+        project_id,
+        task_id: bridge.config.task_ids[0],
+      },
+      fingerprint: "a".repeat(64),
+      clientVersion: "fixture",
+      source: "official_codex",
+      async launch() {
+        launches.push(bridge.config.task_ids[0]);
+        await barrier.promise;
+        throw Error("INERT_FIXTURE");
+      },
+    }),
+  });
+  t.after(async () => {
+    barrier.resolve();
+    await engine.dispose();
+    store.close();
+    temp.dispose();
+  });
+  const prepare = async (id: string) => {
+    const result = await engine.prepare(token, csrf, {
+      project_id,
+      task_id: id,
+    });
+    assert.ok("runtime_id" in result && result.runtime_id);
+    return { runtime_id: result.runtime_id };
+  };
+  type Ref = { runtime_id: string };
+  const start = async (id: string) => {
+    const ref = await prepare(id);
+    await engine.invite(token, csrf, ref);
+    await engine.run(token, csrf, { ...ref, soft_tokens: 1000 });
+    return ref;
+  };
+  const phase = (id: string) => engine.view(token, id).phase;
+  return {
+    w,
+    store,
+    token,
+    csrf,
+    cmd,
+    project_id,
+    member,
+    add,
+    task,
+    engine,
+    prepare,
+    launches,
+    barrier,
+    start,
+    phase,
+    advance: (ms: number) => {
+      offset += ms;
+    },
+    invite: (r: Ref) => engine.invite(token, csrf, r),
+    release: (r: Ref) => engine.release(token, csrf, r),
+    run: (r: Ref) => engine.run(token, csrf, { ...r, soft_tokens: 1000 }),
+    connections: new ConnectionRegistry(w),
+  };
+}
+
+test("a cancelled draft can be prepared again with a new identity", async (t) => {
+  const f = setup(t),
+    task = f.task();
+  const first = await f.prepare(task.id);
+  await f.release(first);
+  const second = await f.prepare(task.id);
+  assert.notEqual(second.runtime_id, first.runtime_id);
+  await assert.rejects(f.invite(first), /NOT_FOUND_OR_DENIED/);
+  await assert.rejects(f.run(second), /CONNECTION_REQUIRED/);
+});
+
+test("parallel members use separate slots, a member never overlaps, and dispatch obeys the cap", async (t) => {
+  const f = setup(t, 2),
+    a = f.task(),
+    b = f.task(),
+    c = f.task(f.add("two").id),
+    d = f.task(f.add("three").id);
+  const first = await f.start(a.id);
+  await f.start(b.id);
+  await f.start(c.id);
+  await f.start(d.id);
+  assert.deepEqual(
+    [a, b, c, d].map((x) => f.phase(x.id)),
+    ["running", "queued", "running", "queued"],
+  );
+  assert.deepEqual(f.launches, [a.id, c.id]);
+  assert.throws(() => f.engine.view(f.token), /TASK_ID_REQUIRED/);
+  const progress = f.engine.progress(
+    f.token,
+    a.id,
+    first.runtime_id + ":running",
+  );
+  f.barrier.resolve();
+  const result = await progress;
+  assert.ok(result.state === "started" && result.phase === "failed");
+  await t.waitFor(() =>
+    assert.deepEqual([f.phase(d.id), f.phase(b.id)], ["failed", "failed"]),
+  );
+  assert.deepEqual(f.launches, [a.id, c.id, b.id, d.id]);
+  assert.equal((await f.release(first)).report.progress_writes, 0);
+});
+
+test("release, revocation and a changed assignee prevent dispatch from the queue", async (t) => {
+  const f = setup(t),
+    a = f.task(),
+    b = f.task(),
+    c = f.task(),
+    d = f.task();
+  await f.start(a.id);
+  const cancel = await f.start(b.id),
+    revoke = await f.start(c.id);
+  await f.start(d.id);
+  assert.equal((await f.release(cancel)).report.receipt.decision, "revoked");
+  new OwnerTaskAuthorizations(f.w).revoke(f.token, f.csrf, {
+    project_id: f.project_id,
+    ...revoke,
+  });
+  f.cmd("update_draft", {
+    project_id: f.project_id,
+    task_id: d.id,
+    expected_revision: d.revision,
+    assignee_id: f.add("other").id,
+    title: "updated",
+    description: "",
+    acceptance: "",
+  });
+  f.barrier.resolve();
+  await t.waitFor(() => assert.equal(f.phase(d.id), "failed"));
+  assert.equal(f.phase(c.id), "failed");
+  assert.deepEqual(f.launches, [a.id]);
+});
+
+test("queued approval expires while another member still owns the slot", async (t) => {
+  const f = setup(t),
+    a = f.task(),
+    b = f.task(f.add("second").id);
+  await f.start(a.id);
+  const waiting = await f.start(b.id);
+  assert.equal(f.phase(b.id), "queued");
+  f.advance(241000);
+  await t.waitFor(() => assert.equal(f.phase(b.id), "failed"), {
+    timeout: 3000,
+  });
+  assert.deepEqual(f.launches, [a.id]);
+  assert.equal((await f.release(waiting)).report.receipt.decision, "expired");
+});
+
+test("a new attempt retains history and the project summary selects just the latest receipt", async (t) => {
+  const f = setup(t),
+    task = f.task();
+  f.barrier.resolve();
+  for (let i = 0; i < 2; i++) {
+    const ref = await f.start(task.id);
+    await t.waitFor(() => assert.equal(f.phase(task.id), "failed"));
+    await f.release(ref);
+  }
+  const decisions = new OwnerTaskAuthorizations(f.w);
+  const history = decisions.list(f.token, f.project_id);
+  assert.equal(history.length, 2);
+  assert.ok(
+    history.every(
+      (item) => item.outcome === "failed" && item.execution?.state === "failed",
+    ),
+  );
+  assert.deepEqual(decisions.list(f.token, f.project_id, true), [history[0]]);
+});
+
+test("startup retires idle credentials and retains unconfirmed exit barriers", async (t) => {
+  const f = setup(t),
+    a = f.task(),
+    b = f.task();
+  const idle = await f.prepare(a.id),
+    lost = await f.prepare(b.id);
+  await f.invite(idle);
+  await f.invite(lost);
+  // Simulate the persisted boundary just before dispatch in a previous process.
+  changePhase(f.store, lost.runtime_id, "queued");
+  changePhase(f.store, lost.runtime_id, "running");
+  recoverAttempts(f.w);
+  recoverAttempts(f.w);
+  for (const ref of [idle, lost]) {
+    const record = attempt(f.store, ref.runtime_id)!.data;
+    assert.equal(f.store.getGrant(record.grant)?.state, "revoked");
+    assert.equal(
+      f.store.getRun(record.run)?.state,
+      ref === idle ? "closed" : "unknown",
+    );
+  }
+  assert.ok(
+    f.connections
+      .list(f.token, f.project_id)
+      .every((c) => c.state === "revoked"),
+  );
+  const next = await f.prepare(f.task().id);
+  await f.invite(next);
+  await assert.rejects(f.run(next), /EXECUTION_EXIT_UNKNOWN/);
+  assert.deepEqual(f.launches, []);
+});
+
+test("archive after invite prevents approval and launch", async (t) => {
+  const f = setup(t),
+    task = f.task(),
+    r = await f.prepare(task.id);
+  await f.invite(r);
+  f.cmd("archive_draft", {
+    project_id: f.project_id,
+    task_id: task.id,
+    expected_revision: task.revision,
+  });
+  f.barrier.resolve();
+  await assert.rejects(f.run(r), /EXECUTION_TASK_CHANGED/);
+  assert.deepEqual(f.launches, []);
+  assert.equal((await f.release(r)).report.receipt.decision, "none");
+});
+
+test("release retires only the owned connection and the next task can invite", async (t) => {
+  const f = setup(t);
+  const r = await f.prepare(f.task().id);
+  await f.invite(r);
+  const [c] = f.connections.list(f.token, f.project_id);
+  await f.release(r);
+  assert.equal(f.connections.registered(c!.connection_id), undefined);
+  const manual = f.connections.invite(f.token, f.csrf, {
+    project_id: f.project_id,
+    member_id: f.member.id,
+    action_id: randomUUID(),
+    expected_member_revision: f.member.revision,
+    configuration_fingerprint: "b".repeat(64),
+  });
+  const next = await f.prepare(f.task().id);
+  await f.invite(next);
+  await f.release(next);
+  assert.equal(
+    f.connections
+      .list(f.token, f.project_id)
+      .find((x) => x.connection_id === manual.connection_id)?.state,
+    "pending",
+  );
+});

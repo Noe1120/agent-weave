@@ -138,8 +138,9 @@ public partial class MainWindow : Window
         try { await controller!.SelectProjectAsync(id); } catch { ShowEmpty("暂时无法读取"); throw; }
         if (controller.Current?.Project.Id != id) return;
         // Receipts are a read-only extra; an older service without the list still shows the project.
-        try { authorizations = await Api.GetAsync<TaskAuthorization[]>("projects/" + id + "/task-authorizations"); }
-        catch (ApiException) { authorizations = []; }
+        try { authorizations = await Api.GetAsync<TaskAuthorization[]>("projects/" + id + "/task-authorizations?latest=1"); }
+        catch (ApiException ex) when (ex.Code == "INVALID_REQUEST") { authorizations = await Api.GetAsync<TaskAuthorization[]>("projects/" + id + "/task-authorizations"); }
+        catch (ApiException ex) when (ex.StatusCode == 404) { authorizations = []; }
         if (controller.Current?.Project.Id != id) return;
         wantedProject = id; RenderProject();
     }
@@ -205,7 +206,7 @@ public partial class MainWindow : Window
     {
         var task = TaskList.SelectedItem as Draft;
         ArchiveTask.IsEnabled = task is not null; EditTaskButton.IsEnabled = task is { State: "draft" };
-        ExecuteTask.IsEnabled = task is { State: "draft", AssigneeId: not null };
+        ExecuteTask.IsEnabled = task is not null;
     }
     async void ProjectChanged(object sender, SelectionChangedEventArgs e)
     {

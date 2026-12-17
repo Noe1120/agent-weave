@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { CodexRuntimeController } from "./codex-runtime.ts";
 import type { CodexLauncher } from "./codex-app-server.ts";
 import { ownerTaskReadProvisioner } from "./owner-task-read.ts";
@@ -92,10 +93,33 @@ export async function openOwnerCodexTask(options: {
     );
     let closing: Promise<void> | undefined;
     return {
+      target: "codex" as const,
       launcher,
       controller,
       gateway,
       reads: gate.stats,
+      async execute(token: string, runtime: string, scope: string) {
+        const project_id = options.project_id;
+        await gateway.command(token, "codex", "start", {
+          project_id,
+          runtime_id: runtime,
+          scope_id: scope,
+          action_id: randomUUID(),
+          expected_revision: "0",
+          configuration_fingerprint: launcher.fingerprint,
+        });
+        const live = gateway.read(token, project_id, runtime);
+        if (live.state !== "ready") return;
+        await gateway.command(token, "codex", "approved-turn", {
+          project_id,
+          runtime_id: runtime,
+          task_id: options.task_id,
+          action_id: randomUUID(),
+          expected_revision: live.revision,
+          instruction_profile: "synthetic_task_get/1",
+        });
+        await controller.waitForExit(runtime);
+      },
       close() {
         closing ??= (async () => {
           try {

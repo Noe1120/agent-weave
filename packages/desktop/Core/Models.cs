@@ -47,18 +47,25 @@ public sealed record ProjectSnapshot(Project Project, Member[] Members, Draft[] 
 public sealed record Choice(string? Id, string Label) { public override string ToString() => Label; }
 public sealed record AuthorizationExecution(string State, string TurnState, int? Tokens, bool ExitObserved, string? Fault);
 /// <summary>The owner's single-task decision with its persisted receipt; never native output or credentials.</summary>
-public sealed record TaskAuthorization(string RuntimeId, string TaskId, string ConnectionId, string Model, int SoftTokens, string ExpiresAt, string State, AuthorizationExecution? Execution)
+public sealed record TaskAuthorization(string RuntimeId, string TaskId, string ConnectionId, string Model, int SoftTokens, string ExpiresAt, string State, AuthorizationExecution? Execution, string? Outcome = null)
 {
     /// <summary>Approved-but-unused and an unfinished run are things the owner may need to act on.</summary>
-    public bool NeedsOwner => State == "approved" || Execution?.State is "unknown" or "failed" or "disconnected";
-    public bool Done => Execution is { State: "closed", TurnState: "completed", ExitObserved: true };
-    public string Line => (State, Execution) switch
+    public bool NeedsOwner => State == "approved" || Outcome is "failed" or "unknown" || Execution?.State is "unknown" or "failed" or "disconnected" || Execution is { State: "closed", ExitObserved: false };
+    public bool Done => Outcome is null or "finished" && Execution is { State: "closed", TurnState: "completed", ExitObserved: true, Fault: null };
+    public string Line => Outcome switch
+    {
+        "unknown" => "退出状态未知",
+        "failed" when Execution is not null => "执行失败",
+        _ => ReceiptLine
+    };
+    string ReceiptLine => (State, Execution) switch
     {
         ("revoked", _) => "已撤销",
         ("expired", null) => "批准已过期，未执行",
         ("invalidated", null) => "批准已失效，未执行",
         ("approved", null) => "已批准，等待执行",
-        (_, { State: "closed", TurnState: "completed" } e) => "已完成" + Usage(e),
+        (_, { State: "closed", ExitObserved: false }) => "退出状态未知",
+        (_, { } e) when Done => "已完成" + Usage(e),
         (_, { State: "closed" } e) => "已结束" + Usage(e),
         (_, { State: "failed" }) => "执行失败",
         (_, { State: "disconnected" }) => "连接中断",
@@ -68,8 +75,8 @@ public sealed record TaskAuthorization(string RuntimeId, string TaskId, string C
     static string Usage(AuthorizationExecution e) => e.Tokens is { } t ? $" · {t:N0} tokens" : " · 用量未记录";
 }
 public sealed record ExecutionReads(bool Activated, int Reads, int Denied);
-/// <summary>The one prepared execution, if any. Carries ids and a fingerprint, never a token.</summary>
-public sealed record ExecutionView(string State, string? ProjectId, string? TaskId, string? MemberId, string? RuntimeId, string? ConfigurationFingerprint, string? Route, string? Model, string? ConnectionId, ExecutionReads? Reads, TaskAuthorization? Receipt, string? ReportPath = null, string? Target = null, string? ClientVersion = null)
+/// <summary>Execution for the selected task. Carries ids and a fingerprint, never a token.</summary>
+public sealed record ExecutionView(string State, string? ProjectId, string? TaskId, string? MemberId, string? RuntimeId, string? ConfigurationFingerprint, string? Route, string? Model, string? ConnectionId, ExecutionReads? Reads, TaskAuthorization? Receipt, string? ReportPath = null, string? Target = null, string? ClientVersion = null, string? Phase = null, bool Stale = false)
 {
     public string ProfileLine
     {
@@ -83,7 +90,17 @@ public sealed record ExecutionView(string State, string? ProjectId, string? Task
     public bool Idle => State == "idle";
     public bool Prepared => State == "prepared";
     public bool Started => State == "started";
-    public string Step => (State, ConnectionId, Receipt) switch
+    public bool Waiting => Phase is "queued" or "running";
+    public string Step => Phase switch
+    {
+        "queued" => "已批准，正在排队",
+        "running" => "正在执行",
+        "failed" => Receipt?.Execution is null ? "本次未启动，请释放后重新准备" : "执行失败",
+        "unknown" => "退出状态未知，需核实",
+        _ when Prepared && Stale => "任务或成员已变更，请先释放",
+        _ => DecisionStep
+    };
+    string DecisionStep => (State, ConnectionId, Receipt) switch
     {
         ("idle", _, _) => "",
         ("prepared", null, _) => "已准备，下一步：邀请连接",
@@ -109,7 +126,7 @@ public sealed record PinnedClient(string Target, string ClientVersion, string? R
     public string Detail => ClientVersion + (Model is null ? "" : " · " + Model);
 }
 /// <summary>Owner view of one connection registration. Never carries a credential.</summary>
-public sealed record Connection(string ConnectionId, string ProjectId, string MemberId, string Target, string Revision, string State, string Reason, string? ReplacesConnectionId, string? ReplacedByConnectionId, string ConfigurationFingerprint, string CreatedAt, string ExpiresAt, string InvitationExpiresAt, string RuntimeState, string Qualification);
+public sealed record Connection(string ConnectionId, string ProjectId, string MemberId, string Target, string Revision, string State, string Reason, string? ReplacesConnectionId, string? ReplacedByConnectionId, string ConfigurationFingerprint, string CreatedAt, string ExpiresAt, string InvitationExpiresAt, string RuntimeState, string Qualification, string? RuntimeId = null);
 public sealed record MemberInvitation(string InvitationToken, DateTimeOffset InvitationExpiresAt);
 public static class ConnectionStatus
 {
@@ -118,7 +135,7 @@ public static class ConnectionStatus
     /// "registered" never reads as connected; replaced entries are history.
     /// </summary>
     public static Connection? Current(Member member, IEnumerable<Connection> all) =>
-        all.Where(c => c.MemberId == member.Id && c.ProjectId == member.ProjectId && c.ReplacedByConnectionId is null)
+        all.Where(c => c.MemberId == member.Id && c.ProjectId == member.ProjectId && c.ReplacedByConnectionId is null && c.RuntimeId is null)
             .OrderByDescending(c => c.CreatedAt, StringComparer.Ordinal).FirstOrDefault();
     public static string For(Member member, IEnumerable<Connection> all)
     {

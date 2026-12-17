@@ -35,6 +35,7 @@ export async function openOwnerDshTask(options: {
     exitCode: number | "UNKNOWN";
     forcedExit: boolean | "UNKNOWN";
     launches: number;
+    launched: boolean;
     replyMatches: boolean | "UNKNOWN";
   };
 }) {
@@ -68,7 +69,7 @@ export async function openOwnerDshTask(options: {
   const fingerprint = createHash("sha256")
     .update(canonical({ protocol: "dsh-acp-single-task/1", pin }))
     .digest("hex");
-  const gate = await openTaskReadGate(core, project, task, 1);
+  const gate = await openTaskReadGate(core, project, task);
   let closing = false,
     work: Promise<void> | undefined;
   const decisions = new OwnerTaskAuthorizations(w);
@@ -148,6 +149,7 @@ export async function openOwnerDshTask(options: {
       facts.launches++;
       facts.turnCount = "UNKNOWN";
       const child = options.host(cwd);
+      facts.launched = true;
       const exited = new Promise<{
         code: number | null;
         exit_observed: boolean;
