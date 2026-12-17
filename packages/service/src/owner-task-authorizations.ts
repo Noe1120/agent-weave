@@ -307,7 +307,8 @@ export class OwnerTaskAuthorizations {
         data: { request, state: "approved", task_revision: task.revision },
       };
       this.w.store.putResource(r);
-      if (desktop) changePhase(this.w.store, desktop.runtime, "queued");
+      if (desktop)
+        changePhase(this.w.store, desktop.runtime, "queued", this.w.now());
       return this.view(r);
     });
   }

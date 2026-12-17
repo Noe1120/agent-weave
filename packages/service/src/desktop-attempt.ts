@@ -32,7 +32,22 @@ export interface Attempt extends DraftBinding {
   readGrant: string;
   run: string;
   phase: Phase;
-  outcome?: "finished" | "failed" | "unknown" | "interrupted";
+  outcome?: "finished" | "failed" | "unknown" | "interrupted" | "cancelled";
+  preparedAt?: number;
+  title?: string;
+  memberName?: string;
+  startedAt?: number;
+  endedAt?: number;
+  report?: ReleaseSummary;
+}
+
+export interface ReleaseSummary {
+  decision: string;
+  task_reads: number;
+  tokens: number | null;
+  exit_observed: boolean | null;
+  reply_matches: boolean | null;
+  release_completed: boolean;
 }
 
 export function currentDraft(store: Store, binding: DraftBinding) {
@@ -83,7 +98,12 @@ const transitions: Record<Phase, readonly Phase[]> = {
   released: [],
 };
 
-export function changePhase(store: Store, runtime: string, phase: Phase) {
+export function changePhase(
+  store: Store,
+  runtime: string,
+  phase: Phase,
+  now: number,
+) {
   const row = attempt(store, runtime);
   if (!row || row.data.phase === "released") reject(409, "EXECUTION_CLOSING");
   if (
@@ -94,6 +114,10 @@ export function changePhase(store: Store, runtime: string, phase: Phase) {
     reject(409, "EXECUTION_INVALID_PHASE");
   if (phase === "released" && row.data.phase === "running")
     row.data.outcome = "interrupted";
+  if (phase === "released" && row.data.phase === "queued")
+    row.data.outcome = "cancelled";
+  if (phase === "running") row.data.startedAt = now;
+  if (phase === "finished" || phase === "failed") row.data.endedAt = now;
   row.data.phase = phase;
   if (phase === "finished" || phase === "failed" || phase === "unknown")
     row.data.outcome = phase;
@@ -246,7 +270,7 @@ export function retireAttempt(
     const state = stopped ? "closed" : "unknown";
     if (run.state !== state) s.putRun({ ...run, state });
     if (data.phase !== "unknown")
-      changePhase(s, runtime, stopped ? "released" : "unknown");
+      changePhase(s, runtime, stopped ? "released" : "unknown", w.now());
   });
 }
 

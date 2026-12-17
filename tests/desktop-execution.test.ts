@@ -14,6 +14,9 @@ import {
 } from "../packages/service/src/desktop-attempt.ts";
 import { OwnerTaskAuthorizations } from "../packages/service/src/owner-task-authorizations.ts";
 import { tempWorkspace } from "./temp.ts";
+import { createServer } from "../packages/service/src/http.ts";
+import { CoreService } from "../packages/service/src/service.ts";
+import { listenLoopback } from "../packages/service/src/loopback-listener.ts";
 
 function setup(t: TestContext, concurrency = 1) {
   const temp = tempWorkspace(),
@@ -143,6 +146,130 @@ function setup(t: TestContext, concurrency = 1) {
   };
 }
 
+test("owner center scopes queue, cancels only waiting work and retains a redacted receipt", async (t) => {
+  const f = setup(t);
+  f.w.execution = f.engine;
+  const server = createServer(new CoreService(f.store), f.w);
+  await listenLoopback(server);
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const call = async (
+    path: string,
+    body?: object,
+    csrf = f.csrf,
+    token = f.token,
+  ) => {
+    const response = await fetch(origin + "/v1/console/" + path, {
+      method: body ? "POST" : "GET",
+      headers: {
+        origin,
+        cookie: `team_owner=${token}`,
+        "x-csrf-token": csrf,
+        "content-type": "application/json",
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: response.status, ...((await response.json()) as any) };
+  };
+  const a = f.task(),
+    b = f.task(),
+    c = f.task(),
+    first = await f.start(a.id),
+    second = await f.start(b.id),
+    third = await f.start(c.id);
+  const path = `projects/${f.project_id}/executions`;
+  const another = f.cmd("create_project", {
+    name: "another",
+    description: "",
+  }).id;
+  const changes = () => f.store.db.prepare("SELECT total_changes() n").get()!.n;
+  f.advance(2500);
+  const before = changes();
+  const result = await call(path);
+  assert.equal(result.status, 200);
+  assert.deepEqual(
+    result.data.items.map((x: any) => [x.task_id, x.phase, x.queue_position]),
+    [
+      [a.id, "running", null],
+      [b.id, "queued", 1],
+      [c.id, "queued", 2],
+    ],
+  );
+  assert.ok(result.data.items[0].duration_ms >= 2500);
+  assert.equal(result.data.items[1].duration_ms, null);
+  assert.deepEqual(
+    (await call(`projects/${another}/executions`)).data.items,
+    [],
+  );
+  assert.equal((await call(path, undefined, f.csrf, "wrong")).status, 401);
+  assert.equal((await call(path + "?before=bad")).status, 400);
+  assert.equal(changes(), before);
+  const cancel = "execution/cancel-queued";
+  const payload = { project_id: f.project_id, ...second };
+  assert.equal((await call(cancel, payload, "wrong")).status, 403);
+  assert.equal(
+    (await call(cancel, { ...second, project_id: another })).status,
+    404,
+  );
+  assert.equal(
+    (await call(cancel, { ...first, project_id: f.project_id })).status,
+    409,
+  );
+  assert.equal((await call(cancel, payload)).status, 200);
+  assert.equal((await call(cancel, payload)).status, 404);
+  assert.equal((await call(path)).data.items[1].queue_position, 1);
+  const page = (await call(path + "?history=1")).data;
+  assert.equal(page.items.length, 1);
+  assert.equal(page.items[0].runtime_id, second.runtime_id);
+  assert.equal(page.items[0].phase, "cancelled");
+  assert.equal(page.items[0].report.decision, "revoked");
+  assert.equal(page.items[0].report.task_reads, 0);
+  assert.equal(page.items[0].report.tokens, null);
+  assert.doesNotMatch(
+    JSON.stringify(page),
+    /credential|fingerprint|127\.0\.0\.1|grant|report_path|connection_id/,
+  );
+  f.cmd("update_draft", {
+    project_id: f.project_id,
+    task_id: b.id,
+    expected_revision: b.revision,
+    assignee_id: f.member.id,
+    title: "renamed",
+    description: "",
+    acceptance: "",
+  });
+  assert.equal((await call(path + "?history=1")).data.items[0].title, "sample");
+  f.barrier.resolve();
+  await t.waitFor(() => assert.equal(f.phase(c.id), "failed"));
+  assert.equal(
+    (await call(cancel, { ...third, project_id: f.project_id })).status,
+    409,
+  );
+  assert.deepEqual(f.launches, [a.id, c.id]);
+  await f.release(first);
+  const history = (await call(path + "?history=1")).data.items;
+  const elapsed = history.find(
+    (x: any) => x.runtime_id === first.runtime_id,
+  ).duration_ms;
+  assert.ok(elapsed >= 2500);
+  f.advance(10000);
+  const older = await call(path + "?history=1&before=" + second.runtime_id);
+  assert.equal(older.data.items[0].duration_ms, elapsed);
+  assert.equal(
+    (
+      await call(
+        `projects/${another}/executions?history=1&before=${second.runtime_id}`,
+      )
+    ).status,
+    404,
+  );
+});
+
 test("a cancelled draft can be prepared again with a new identity", async (t) => {
   const f = setup(t),
     task = f.task();
@@ -259,8 +386,8 @@ test("startup retires idle credentials and retains unconfirmed exit barriers", a
   await f.invite(idle);
   await f.invite(lost);
   // Simulate the persisted boundary just before dispatch in a previous process.
-  changePhase(f.store, lost.runtime_id, "queued");
-  changePhase(f.store, lost.runtime_id, "running");
+  changePhase(f.store, lost.runtime_id, "queued", f.w.now());
+  changePhase(f.store, lost.runtime_id, "running", f.w.now());
   recoverAttempts(f.w);
   recoverAttempts(f.w);
   for (const ref of [idle, lost]) {
@@ -289,8 +416,8 @@ test("after restart the owner sees which task blocks a member without restoring 
     other = f.task(f.add("other").id);
   const ref = await f.prepare(lost.id);
   await f.invite(ref);
-  changePhase(f.store, ref.runtime_id, "queued");
-  changePhase(f.store, ref.runtime_id, "running");
+  changePhase(f.store, ref.runtime_id, "queued", f.w.now());
+  changePhase(f.store, ref.runtime_id, "running", f.w.now());
   recoverAttempts(f.w);
   await f.engine.dispose();
   const restarted = new DesktopExecution(f.w, {

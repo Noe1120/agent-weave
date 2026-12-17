@@ -71,17 +71,21 @@ export async function handleWorkspace(
     /^\/v1\/console\/projects\/([0-9a-f-]{36})\/task-authorizations$/i.exec(
       path,
     );
+  const executions =
+    /^\/v1\/console\/projects\/([0-9a-f-]{36})\/executions$/i.exec(path);
   const allowed = searchRoute
     ? ["q"]
     : historyRoute
       ? ["before"]
       : req.method !== "GET"
         ? []
-        : path === "/v1/console/execution"
-          ? ["task_id", "since"]
-          : authorizations
-            ? ["latest"]
-            : [];
+        : executions
+          ? ["history", "before"]
+          : path === "/v1/console/execution"
+            ? ["task_id", "since"]
+            : authorizations
+              ? ["latest"]
+              : [];
   for (const key of url.searchParams.keys())
     if (!allowed.includes(key) || url.searchParams.getAll(key).length !== 1)
       reject(400, "INVALID_REQUEST");
@@ -157,6 +161,18 @@ export async function handleWorkspace(
       );
       return true;
     }
+    if (path === "/v1/console/execution/cancel-queued") {
+      if (!w.execution) reject(404, "NOT_FOUND_OR_DENIED");
+      result(
+        res,
+        await w.execution.cancelQueued(
+          token,
+          typeof csrf === "string" ? csrf : "",
+          body,
+        ),
+      );
+      return true;
+    }
     const executionOp =
       /^\/v1\/console\/execution\/(prepare|invite|run|release)$/.exec(path);
     if (executionOp) {
@@ -196,6 +212,21 @@ export async function handleWorkspace(
     reject(400, "INVALID_REQUEST");
   const token = ownerToken(req);
   w.auth.authorize(token);
+  if (executions) {
+    if (!w.execution) reject(404, "NOT_FOUND_OR_DENIED");
+    const history = url.searchParams.get("history");
+    if (history !== null && history !== "1") reject(400, "INVALID_REQUEST");
+    result(
+      res,
+      w.execution.list(
+        token,
+        executions[1]!,
+        history === "1",
+        url.searchParams.get("before"),
+      ),
+    );
+    return true;
+  }
   if (path === "/v1/console/execution") {
     if (!w.execution) reject(404, "NOT_FOUND_OR_DENIED");
     const abort = new AbortController();

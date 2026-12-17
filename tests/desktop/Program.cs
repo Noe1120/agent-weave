@@ -140,6 +140,19 @@ Test("data path is explicit absolute and stable, instance key ignores case", asy
     await Throws<ArgumentException>(() => Task.FromResult(DataLocation.Resolve(["--data", @"\\server\share\core.sqlite"])));
 });
 
+Test("execution center distinguishes cancellable queue entries, unknown usage and elapsed time", () =>
+{
+    var page = JsonSerializer.Deserialize<ExecutionPage>("""{"items":[{"runtime_id":"r","task_id":"t","title":"示例","member":"成员","target":"codex","phase":"queued","queue_position":2,"duration_ms":null,"prepared_at":null,"report":null}],"before":"r"}""", ApiClient.Json)!;
+    var item = page.Items.Single();
+    Check(page.Before == "r" && item.CanCancel && item.Status.Contains("2"), "Queue position and cursor");
+    Check(item.Duration == "—" && item.When == "—", "Legacy times");
+    var running = item with { Phase = "running", DurationMs = 61000 };
+    Check(!running.CanCancel && running.Duration == "00:01:01", "Started work is protected");
+    var report = JsonSerializer.Deserialize<ReleaseSummary>("""{"decision":"consumed","task_reads":1,"tokens":null,"exit_observed":true,"reply_matches":false,"release_completed":true}""", ApiClient.Json)!;
+    Check(report.Detail.Contains("用量未知") && report.Detail.Contains("回复不匹配"), "Missing usage or reply mismatch hidden");
+    return Task.CompletedTask;
+});
+
 Test("native host authenticates, preserves workspace semantics and stops its child", async () =>
 {
     var dir = Path.Combine(Path.GetTempPath(), "team-native-" + Guid.NewGuid()); Directory.CreateDirectory(dir);
@@ -156,6 +169,8 @@ Test("native host authenticates, preserves workspace semantics and stops its chi
             var projects = await api.GetAsync<Project[]>("projects"); Check(projects.Length == 0, "DB not isolated");
             async Task<T> Cmd<T>(object p) => await new CommandAttempt(p).ExecuteAsync<T>(api);
             var p = await Cmd<Project>(new { kind = "create_project", name = "原生验收", description = "" }); projectId = p.Id;
+            var center = await api.GetAsync<ExecutionPage>($"projects/{projectId}/executions");
+            Check(center.Items.Length == 0 && center.Before is null, "New project has executions");
             var m = await Cmd<Member>(new { kind = "add_member", project_id = p.Id, client = "codex", name = "Codex", role = "开发" });
             Check(m.Connection == "not_connected", "False connectivity");
             var d = await Cmd<Draft>(new { kind = "create_draft", project_id = p.Id, title = "草稿", description = "内容", acceptance = "检查", assignee_id = m.Id });

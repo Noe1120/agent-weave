@@ -15,6 +15,7 @@ import type { CodexLauncher } from "./codex-app-server.ts";
 import { loadPinned, type PinnedClient } from "./pinned-clients.ts";
 import { reject } from "./workspace-auth.ts";
 import { uuid } from "./adapter-contract.ts";
+import { executionPage, saveReleaseSummary } from "./execution-center.ts";
 import {
   blockedTask,
   changePhase,
@@ -137,6 +138,21 @@ export class DesktopExecution {
       this.pending.delete(key);
     }
   }
+  list(
+    owner: string,
+    project: string,
+    history: boolean,
+    before: string | null,
+  ) {
+    this.w.auth.authorize(owner);
+    const positions = new Map<string, number>();
+    if (!history)
+      for (const item of this.queue) {
+        if (item.project === project)
+          positions.set(item.runtime, positions.size + 1);
+      }
+    return executionPage(this.w, project, history, before, positions);
+  }
   private findTask(task?: string) {
     if (!task && this.instances.size > 1) reject(400, "TASK_ID_REQUIRED");
     for (const p of this.instances.values())
@@ -230,11 +246,13 @@ export class DesktopExecution {
       if (this.findTask(task)) reject(409, "EXECUTION_ALREADY_PREPARED");
       const draft = this.w.store.db
         .prepare(
-          "SELECT d.assignee_id member, d.state, d.revision, m.client, m.revision member_revision, m.state member_state FROM workspace_drafts d LEFT JOIN workspace_members m ON m.id=d.assignee_id AND m.project_id=d.project_id WHERE d.id=? AND d.project_id=?",
+          "SELECT d.assignee_id member, d.title, m.name memberName, d.state, d.revision, m.client, m.revision member_revision, m.state member_state FROM workspace_drafts d LEFT JOIN workspace_members m ON m.id=d.assignee_id AND m.project_id=d.project_id WHERE d.id=? AND d.project_id=?",
         )
         .get(task, project) as
         | {
             member: string | null;
+            title: string;
+            memberName: string;
             revision: string;
             member_revision: string;
             state: string;
@@ -362,7 +380,10 @@ export class DesktopExecution {
           draftRevision: draft.revision,
           memberRevision: draft.member_revision,
         };
-        const control = this.provision(binding, ids);
+        const control = this.provision(
+          { ...binding, title: draft.title, memberName: draft.memberName },
+          ids,
+        );
         facts.preparedLaunches = facts.launches;
         this.instances.set(ids.runtime, {
           facts,
@@ -387,7 +408,7 @@ export class DesktopExecution {
    * this one task. It never reaches the client; the bridge holds only the gate.
    */
   private provision(
-    binding: DraftBinding,
+    binding: DraftBinding & { title: string; memberName: string },
     ids: { runtime: string; readGrant: string; acceptance: string },
   ) {
     const s = this.w.store,
@@ -441,6 +462,7 @@ export class DesktopExecution {
         grant,
         readGrant,
         run,
+        preparedAt: this.w.now(),
         phase: "prepared",
       });
       // The resource projection carries only status and references, never the draft's text.
@@ -504,7 +526,7 @@ export class DesktopExecution {
           p.runtime,
           p.assembly.launcher.fingerprint,
         );
-        changePhase(this.w.store, p.runtime, "invited");
+        changePhase(this.w.store, p.runtime, "invited", this.w.now());
         return registration;
       });
       this.notify(p, "invited");
@@ -589,7 +611,7 @@ export class DesktopExecution {
       try {
         if (decisions.inspect(p.project, p.runtime).state === "approved")
           continue;
-        changePhase(this.w.store, p.runtime, "failed");
+        changePhase(this.w.store, p.runtime, "failed", this.w.now());
         this.notify(p, "failed");
       } catch {
         this.notify(p, "unknown");
@@ -606,11 +628,11 @@ export class DesktopExecution {
       decisions.inspect(p.project, p.runtime).state !== "approved" ||
       hasUnconfirmedExit(store, p.member)
     ) {
-      changePhase(store, p.runtime, "failed");
+      changePhase(store, p.runtime, "failed", this.w.now());
       this.notify(p, "failed");
       return;
     }
-    changePhase(store, p.runtime, "running");
+    changePhase(store, p.runtime, "running", this.w.now());
     this.notify(p, "running");
     let commandFailed = false;
     try {
@@ -632,9 +654,19 @@ export class DesktopExecution {
       : p.facts.launched && !receipt?.exit_observed
         ? "unknown"
         : "failed";
-    changePhase(store, p.runtime, phase);
+    changePhase(store, p.runtime, phase, this.w.now());
     this.notify(p, phase);
     if (phase === "unknown") retireAttempt(this.w, p.runtime, "unknown");
+  }
+  async cancelQueued(owner: string, csrf: string, value: unknown) {
+    this.w.auth.authorize(owner, csrf);
+    const q = fields(value, ["project_id", "runtime_id"]);
+    const p = this.current(q);
+    if (p.project !== q.project_id) reject(404, "NOT_FOUND_OR_DENIED");
+    // No await before release removes the item synchronously from the queue.
+    if (p.phase !== "queued" || !this.queue.includes(p))
+      reject(409, "EXECUTION_NOT_QUEUED");
+    return this.release(owner, csrf, { runtime_id: p.runtime });
   }
   async release(owner: string, csrf: string, value: unknown) {
     this.w.auth.authorize(owner, csrf);
@@ -679,6 +711,17 @@ export class DesktopExecution {
         flag: "wx",
       });
       await rename(temporary, path);
+      saveReleaseSummary(this.w.store, p.runtime, {
+        decision: report.receipt.decision,
+        task_reads: report.task_reads,
+        tokens: receipt?.execution?.tokens ?? null,
+        exit_observed: receipt?.execution?.exit_observed === true ? true : null,
+        reply_matches:
+          typeof report.reply_matches === "boolean"
+            ? report.reply_matches
+            : null,
+        release_completed: closed,
+      });
       if (!closed) reject(409, "EXECUTION_RELEASE_INCOMPLETE");
       this.instances.delete(p.runtime);
       for (const wake of p.listeners) wake();

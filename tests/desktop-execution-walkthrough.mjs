@@ -391,6 +391,21 @@ try {
   assert.equal(saved.original_processes_unchanged, "UNKNOWN");
   assert.equal(saved.source_config_unchanged, "UNKNOWN");
   assert.deepEqual(released.report, saved);
+  const center = await call(`projects/${project.id}/executions?history=1`);
+  assert.equal(center.status, 200);
+  const historyItem = center.body.data.items.find(
+    (x) => x.runtime_id === runtime,
+  );
+  assert.equal(historyItem.phase, "finished");
+  assert.equal(historyItem.report.task_reads, 1);
+  assert.equal(historyItem.report.tokens, 64);
+  assert.equal(historyItem.report.exit_observed, true);
+  assert.equal(historyItem.report.reply_matches, true);
+  assert.ok(historyItem.duration_ms >= 0);
+  assert.equal(
+    (await call(`projects/${project.id}/executions`)).body.data.items.length,
+    0,
+  );
   const serialized = JSON.stringify(saved);
   for (const forbidden of [
     launcherFacts.relay_secret,

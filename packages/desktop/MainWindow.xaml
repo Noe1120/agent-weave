@@ -59,6 +59,7 @@
      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
       <Button x:Name="EditProjectButton" Content="&#xE70F;" Style="{StaticResource IconButton}" Click="EditProjectClick" ToolTip="编辑项目" AutomationProperties.Name="编辑项目" AutomationProperties.AutomationId="EditProject"/>
       <Button x:Name="MembersButton" Content="成员" Margin="0,0,6,0" Click="MembersClick" AutomationProperties.AutomationId="Members"/>
+      <Button x:Name="ExecutionsButton" Content="执行中心" Click="ExecutionsClick" AutomationProperties.AutomationId="ExecutionCenter"/>
       <Button x:Name="FindButton" Content="&#xE721;" Style="{StaticResource IconButton}" Click="FindClick" ToolTip="查找 (Ctrl+F)" AutomationProperties.Name="查找消息" AutomationProperties.AutomationId="Find"/>
       <Button x:Name="RefreshButton" Content="&#xE72C;" Style="{StaticResource IconButton}" Click="RefreshClick" ToolTip="刷新 (F5)" AutomationProperties.Name="刷新" AutomationProperties.AutomationId="Refresh"/>
      </StackPanel>

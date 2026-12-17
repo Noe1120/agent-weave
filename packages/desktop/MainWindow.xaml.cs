@@ -37,7 +37,7 @@ public partial class MainWindow : Window
         var open = !value && host?.IsRunning == true && controller?.Current is not null;
         ContentTabs.IsEnabled = RailConversation.IsEnabled = RailTasks.IsEnabled = open;
         RefreshButton.IsEnabled = !value && host?.IsRunning == true && wantedProject is not null;
-        MembersButton.IsEnabled = FindButton.IsEnabled = EditProjectButton.IsEnabled = AttentionAction.IsEnabled = open;
+        ExecutionsButton.IsEnabled = MembersButton.IsEnabled = FindButton.IsEnabled = EditProjectButton.IsEnabled = AttentionAction.IsEnabled = open;
         Reconnect.IsEnabled = !value;
     }
     async Task Run(Func<Task> work)
@@ -342,6 +342,15 @@ public partial class MainWindow : Window
         {
             var window = new ExecutionWindow(this, data.Project.Id, task, () => Api);
             window.ShowDialog();
+            await RefreshAfterSave(data.Project.Id);
+        });
+    }
+    async void ExecutionsClick(object sender, RoutedEventArgs e)
+    {
+        if (busy || controller?.Current is not { } data) return;
+        await Run(async () =>
+        {
+            new ExecutionCenter(this, data, () => Api).ShowDialog();
             await RefreshAfterSave(data.Project.Id);
         });
     }
