@@ -1,24 +1,7 @@
 import { uuid } from "./adapter-contract.ts";
-import {
-  attempt,
-  type Attempt,
-  type ReleaseSummary,
-} from "./desktop-attempt.ts";
-import { nextRevision } from "./domain.ts";
-import type { Store } from "./store.ts";
+import { type Attempt, type ReleaseSummary } from "./desktop-attempt.ts";
 import { reject } from "./workspace-auth.ts";
 import type { WorkspaceService } from "./workspace-service.ts";
-
-export function confirmReportFile(store: Store, runtime: string) {
-  store.transaction(() => {
-    const row = attempt(store, runtime);
-    if (!row?.data.report || !["released", "unknown"].includes(row.data.phase))
-      reject(409, "EXECUTION_RELEASE_INCOMPLETE");
-    row.data.report.file_saved = true;
-    row.revision = nextRevision(row.revision);
-    store.putResource(row);
-  });
-}
 
 // Explicit projection. Credentials, client output and local paths stay out of the feed.
 function summary(report: ReleaseSummary | undefined) {
@@ -31,6 +14,10 @@ function summary(report: ReleaseSummary | undefined) {
     reply_matches: report.reply_matches,
     release_completed: report.release_completed,
     file_saved: report.file_saved ?? null,
+    can_retry:
+      report.release_completed &&
+      report.file_saved === false &&
+      !!report.pending,
   };
 }
 

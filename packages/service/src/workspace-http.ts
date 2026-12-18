@@ -161,11 +161,17 @@ export async function handleWorkspace(
       );
       return true;
     }
-    if (path === "/v1/console/execution/cancel-queued") {
+    if (
+      path === "/v1/console/execution/cancel-queued" ||
+      path === "/v1/console/execution/retry-report"
+    ) {
       if (!w.execution) reject(404, "NOT_FOUND_OR_DENIED");
+      const operation = path.endsWith("/cancel-queued")
+        ? "cancelQueued"
+        : "retryReport";
       result(
         res,
-        await w.execution.cancelQueued(
+        await w.execution[operation](
           token,
           typeof csrf === "string" ? csrf : "",
           body,

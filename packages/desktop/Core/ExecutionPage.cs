@@ -27,7 +27,7 @@ public sealed record ExecutionItem(string RuntimeId, string TaskId, string Title
 }
 
 public sealed record ReleaseSummary(string Decision, int TaskReads, long? Tokens, bool? ExitObserved,
-    bool? ReplyMatches, bool ReleaseCompleted, bool? FileSaved = null)
+    bool? ReplyMatches, bool ReleaseCompleted, bool? FileSaved = null, bool CanRetry = false)
 {
     public string Detail
     {

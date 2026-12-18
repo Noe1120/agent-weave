@@ -2,7 +2,13 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { Store, digest } from "../packages/service/src/store.ts";
 import { WorkspaceService } from "../packages/service/src/workspace-service.ts";
 import { DesktopExecution } from "../packages/service/src/desktop-execution.ts";
@@ -101,7 +107,7 @@ function setup(t: TestContext, concurrency = 1) {
   t.after(async () => {
     barrier.resolve();
     await engine.dispose();
-    store.close();
+    if (store.db.isOpen) store.close();
     temp.dispose();
   });
   const prepare = async (id: string) => {
@@ -121,6 +127,8 @@ function setup(t: TestContext, concurrency = 1) {
   };
   const phase = (id: string) => engine.view(token, id).phase;
   return {
+    db: temp.db,
+    clientsFile,
     root: options.root,
     w,
     store,
@@ -147,8 +155,13 @@ function setup(t: TestContext, concurrency = 1) {
   };
 }
 
-test("owner center scopes queue, cancels only waiting work and retains a redacted receipt", async (t) => {
-  const f = setup(t);
+async function consoleApi(
+  t: TestContext,
+  f: Pick<
+    ReturnType<typeof setup>,
+    "w" | "store" | "token" | "csrf" | "engine"
+  >,
+) {
   f.w.execution = f.engine;
   const server = createServer(new CoreService(f.store), f.w);
   await listenLoopback(server);
@@ -159,7 +172,7 @@ test("owner center scopes queue, cancels only waiting work and retains a redacte
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const origin = `http://127.0.0.1:${address.port}`;
-  const call = async (
+  return async (
     path: string,
     body?: object,
     csrf = f.csrf,
@@ -177,6 +190,11 @@ test("owner center scopes queue, cancels only waiting work and retains a redacte
     });
     return { status: response.status, ...((await response.json()) as any) };
   };
+}
+
+test("owner center scopes queue, cancels only waiting work and retains a redacted receipt", async (t) => {
+  const f = setup(t);
+  const call = await consoleApi(t, f);
   const a = f.task(),
     b = f.task(),
     c = f.task(),
@@ -292,6 +310,96 @@ test("a failed release file write retains the receipt and retries without relaun
   assert.equal(history()[0]?.report?.file_saved, true);
   assert.equal(history().length, 1);
   assert.deepEqual(f.launches, [task.id]);
+});
+
+test("release history retries a frozen report after database reopen without overwriting files", async (t) => {
+  const f = setup(t),
+    task = f.task();
+  const ref = await f.prepare(task.id);
+  const path = join(f.root, ref.runtime_id, "release-report.json");
+  writeFileSync(path, "occupied");
+  await f.engine.progress(f.token, task.id);
+  await assert.rejects(f.release(ref), /EXECUTION_REPORT_WRITE_FAILED/);
+  assert.equal(readFileSync(path, "utf8"), "occupied");
+  await f.engine.progress(f.token, task.id);
+  await f.engine.dispose();
+  f.store.close();
+  const store = new Store(f.db);
+  const w = new WorkspaceService(store);
+  recoverAttempts(w);
+  const engine = new DesktopExecution(w, {
+    root: f.root,
+    clientsFile: f.clientsFile,
+  });
+  const session = w.auth.pair(w.auth.newPairing().code);
+  try {
+    const call = await consoleApi(t, { store, w, engine, ...session });
+    const api = "execution/retry-report",
+      body = { project_id: f.project_id, ...ref };
+    const history = async () =>
+      (await call(`projects/${f.project_id}/executions?history=1`)).data
+        .items[0].report;
+    const summary = await history();
+    assert.equal(summary.can_retry, true);
+    assert.equal(summary.pending, undefined);
+    assert.equal((await call(api, body, "wrong")).status, 403);
+    assert.equal(
+      (await call(api, { ...body, project_id: randomUUID() })).status,
+      404,
+    );
+    assert.equal((await call(api, { ...body, path })).status, 400);
+    assert.equal((await call(api, body)).code, "EXECUTION_REPORT_WRITE_FAILED");
+    assert.equal(readFileSync(path, "utf8"), "occupied");
+    renameSync(path, path + ".fixture");
+    const result = await call(api, body);
+    assert.equal(result.status, 200);
+    const saved = JSON.parse(readFileSync(path, "utf8"));
+    assert.deepEqual(result.data.report, saved);
+    assert.equal(saved.progress_queries, 1);
+    assert.equal(saved.exit_observed, "UNKNOWN");
+    assert.equal(saved.amount, "UNKNOWN");
+    assert.equal(saved.launch_attempts, 0);
+    assert.equal((await history()).file_saved, true);
+    assert.equal((await history()).can_retry, false);
+    assert.equal((await call(api, body)).status, 409);
+    const row = attempt(store, ref.runtime_id)!;
+    assert.equal(row.data.report!.pending, undefined);
+    row.data.report!.file_saved = false;
+    store.putResource(row);
+    assert.equal((await history()).can_retry, false);
+    assert.equal((await call(api, body)).status, 409);
+  } finally {
+    await engine.dispose();
+    store.close();
+  }
+});
+
+test("retry confirms an already published report after SQLite confirmation failed", async (t) => {
+  const f = setup(t);
+  const ref = await f.prepare(f.task().id);
+  const path = join(f.root, ref.runtime_id, "release-report.json");
+  f.store.db
+    .exec(`CREATE TEMP TRIGGER interrupt_confirmation BEFORE UPDATE ON resources
+    WHEN NEW.kind='desktop_attempt' AND json_extract(NEW.data,'$.report.file_saved')=1
+    BEGIN SELECT RAISE(ABORT, 'confirmation interrupted'); END`);
+  await assert.rejects(f.release(ref), /EXECUTION_REPORT_WRITE_FAILED/);
+  const initial = statSync(path, { bigint: true });
+  assert.equal(
+    attempt(f.store, ref.runtime_id)?.data.report?.file_saved,
+    false,
+  );
+  f.store.db.exec("DROP TRIGGER interrupt_confirmation");
+  const body = { project_id: f.project_id, ...ref };
+  const retry = () => f.engine.retryReport(f.token, f.csrf, body);
+  const first = retry();
+  await assert.rejects(retry(), /EXECUTION_BUSY/);
+  const saved = await first;
+  assert.deepEqual(saved.report, JSON.parse(readFileSync(path, "utf8")));
+  const final = statSync(path, { bigint: true });
+  assert.equal(final.ino, initial.ino);
+  assert.equal(final.mtimeNs, initial.mtimeNs);
+  assert.equal(attempt(f.store, ref.runtime_id)?.data.report?.file_saved, true);
+  assert.deepEqual(f.launches, []);
 });
 
 test("a cancelled draft can be prepared again with a new identity", async (t) => {

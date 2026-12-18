@@ -154,6 +154,9 @@ Test("execution center distinguishes cancellable queue entries, unknown usage an
     var report = JsonSerializer.Deserialize<ReleaseSummary>("""{"decision":"consumed","task_reads":1,"tokens":null,"exit_observed":true,"reply_matches":false,"release_completed":true}""", ApiClient.Json)!;
     Check(report.Detail.Contains("用量未知") && report.Detail.Contains("回复不匹配"), "Missing usage or reply mismatch hidden");
     Check((report with { FileSaved = false }).Detail.Contains("文件未确认"), "Missing file must not be reported as saved");
+    Check(!report.CanRetry, "Older summaries cannot recreate missing observations");
+    var pending = JsonSerializer.Deserialize<ReleaseSummary>("""{"decision":"revoked","task_reads":0,"release_completed":true,"file_saved":false,"can_retry":true}""", ApiClient.Json)!;
+    Check(pending.CanRetry, "Pending release must offer file recovery");
     return Task.CompletedTask;
 });
 

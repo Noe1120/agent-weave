@@ -49,6 +49,19 @@ export interface ReleaseSummary {
   reply_matches: boolean | null;
   release_completed: boolean;
   file_saved?: boolean;
+  pending?: {
+    launch_attempts_after_prepare: number;
+    launch_attempts: number;
+    turns: number | "UNKNOWN";
+    rejected_repeat_runs: number;
+    progress_queries: number;
+    progress_writes: number | "UNKNOWN";
+    execution: string;
+    turn_state: string;
+    exit_code: number | "UNKNOWN";
+    forced_exit: boolean | "UNKNOWN";
+    residual_config_files: number | "UNKNOWN";
+  };
 }
 
 export function currentDraft(store: Store, binding: DraftBinding) {

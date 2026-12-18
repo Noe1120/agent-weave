@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -490,7 +491,39 @@ try {
   for (const fault of ["fingerprint", "instance", "forced", "legacy", "epoch"])
     await checkRestart(dshView, fault);
   report.restart_checks = ["codex", "deepseek_harness"];
-  const dshDone = (await call("execution/release", dshId)).body.data.report;
+  const dshPath = join(
+    temp.directory,
+    "execution",
+    dshId.runtime_id,
+    "release-report.json",
+  );
+  writeFileSync(dshPath, "fixture");
+  assert.equal(
+    (await call("execution/release", dshId)).body.code,
+    "EXECUTION_REPORT_WRITE_FAILED",
+  );
+  assert.equal(readFileSync(dshPath, "utf8"), "fixture");
+  const pending = (await call(`projects/${project.id}/executions?history=1`))
+    .body.data.items[0];
+  assert.equal(pending.runtime_id, dshId.runtime_id);
+  assert.equal(pending.report.can_retry, true);
+  assert.equal(
+    (await call(`execution?task_id=${dshTask.id}`)).body.data.phase,
+    "report_pending",
+  );
+  renameSync(dshPath, dshPath + ".fixture");
+  const retry = await call("execution/retry-report", {
+    project_id: project.id,
+    ...dshId,
+  });
+  assert.equal(retry.status, 200);
+  const dshDone = retry.body.data.report;
+  assert.deepEqual(JSON.parse(readFileSync(dshPath, "utf8")), dshDone);
+  assert.equal(
+    (await call(`execution?task_id=${dshTask.id}`)).body.data.state,
+    "idle",
+  );
+  report.dsh_report_recovered = true;
   assert.equal(dshDone.launch_attempts_after_prepare, 0);
   assert.equal(dshDone.launch_attempts, 1);
   assert.equal(dshDone.task_reads, 1);

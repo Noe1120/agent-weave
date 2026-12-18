@@ -1,13 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import {
-  mkdir,
-  lstat,
-  readdir,
-  writeFile,
-  rename,
-  unlink,
-} from "node:fs/promises";
+import { mkdir, lstat, readdir } from "node:fs/promises";
 import { assertLocalRoot } from "./broker-paths.ts";
 import { CoreService } from "./service.ts";
 import type { WorkspaceService } from "./workspace-service.ts";
@@ -22,8 +15,10 @@ import type { CodexLauncher } from "./codex-app-server.ts";
 import { loadPinned, type PinnedClient } from "./pinned-clients.ts";
 import { reject } from "./workspace-auth.ts";
 import { uuid } from "./adapter-contract.ts";
-import { executionPage, confirmReportFile } from "./execution-center.ts";
+import { executionPage } from "./execution-center.ts";
+import { publishReport } from "./release-report.ts";
 import {
+  attempt,
   blockedTask,
   changePhase,
   createAttempt,
@@ -70,10 +65,7 @@ interface Prepared extends DraftBinding {
   };
   releasing?: boolean;
   reportPending?: boolean;
-  closing?: Promise<{
-    closed: boolean;
-    receipt: ReturnType<OwnerTaskAuthorizations["inspect"]> | null;
-  }>;
+  closing?: Promise<boolean>;
 }
 const controlActions: Action[] = [
   "adapter_configure",
@@ -687,56 +679,36 @@ export class DesktopExecution {
           project_id: p.project,
           runtime_id: p.runtime,
         });
-      const { closed, receipt } = await this.close(p, true);
+      await this.close(p, true);
       p.reportPending = true;
-      const root = assertLocalRoot(join(this.root, p.runtime));
-      const report = {
-        release_completed: closed,
-        target: p.assembly.target,
-        launch_attempts_after_prepare: p.facts.preparedLaunches,
-        launch_attempts: p.facts.launches,
-        turns: p.facts.turnCount,
-        rejected_repeat_runs: p.facts.rejectedRuns,
-        task_reads: p.assembly.reads().reads,
-        progress_queries: p.facts.queries,
-        progress_writes: p.facts.queries ? p.facts.writes : "UNKNOWN",
-        receipt: {
-          decision: receipt?.state ?? "none",
-          execution: receipt?.execution?.state ?? "UNKNOWN",
-          turn_state: receipt?.execution?.turn_state ?? "UNKNOWN",
-          tokens: receipt?.execution?.tokens ?? "UNKNOWN",
-        },
-        exit_observed: receipt?.execution?.exit_observed || "UNKNOWN",
-        exit_code: p.facts.exitCode,
-        forced_exit: p.facts.forcedExit,
-        reply_matches: p.facts.replyMatches,
-        residual_config_files: await residualConfigs(root),
-        original_processes_unchanged: "UNKNOWN",
-        source_config_unchanged: "UNKNOWN",
-        amount: "UNKNOWN",
-      };
-      const path = join(root, "release-report.json");
-      const temporary = path + "." + randomUUID();
-      try {
-        await writeFile(temporary, JSON.stringify(report, null, 2) + "\n", {
-          flag: "wx",
-        });
-        try {
-          await rename(temporary, path);
-        } catch (error) {
-          await unlink(temporary);
-          throw error;
-        }
-        confirmReportFile(this.w.store, p.runtime);
-      } catch {
-        reject(500, "EXECUTION_REPORT_WRITE_FAILED");
-      }
-      p.reportPending = false;
-      if (!closed) reject(409, "EXECUTION_RELEASE_INCOMPLETE");
-      this.instances.delete(p.runtime);
-      for (const wake of p.listeners) wake();
-      return { state: "idle" as const, report, report_path: path };
+      return this.saveReport(p.runtime);
     });
+  }
+  async retryReport(owner: string, csrf: string, value: unknown) {
+    this.w.auth.authorize(owner, csrf);
+    const { project_id, runtime_id } = fields(value, [
+      "project_id",
+      "runtime_id",
+    ]);
+    if (!uuid(project_id) || !uuid(runtime_id)) reject(400, "INVALID_REQUEST");
+    const row = attempt(this.w.store, runtime_id);
+    if (row?.project_id !== project_id || row.data.project !== project_id)
+      reject(404, "NOT_FOUND_OR_DENIED");
+    if (row.data.phase !== "released" || !row.data.report?.release_completed)
+      reject(409, "EXECUTION_REPORT_NOT_PENDING");
+    return this.exclusive(row.data.task, () => this.saveReport(runtime_id));
+  }
+  private async saveReport(runtime: string) {
+    const saved = await publishReport(this.w.store, this.root, runtime);
+    const p = this.instances.get(runtime);
+    if (p) p.reportPending = false;
+    if (!saved.report.release_completed)
+      reject(409, "EXECUTION_RELEASE_INCOMPLETE");
+    if (p) {
+      this.instances.delete(runtime);
+      for (const wake of p.listeners) wake();
+    }
+    return { state: "idle" as const, ...saved };
   }
   private current(value: unknown) {
     const id = (value as { runtime_id: unknown }).runtime_id;
@@ -774,8 +746,23 @@ export class DesktopExecution {
                 : null,
             release_completed: closed,
             file_saved: false,
+            pending: {
+              launch_attempts_after_prepare: p.facts.preparedLaunches,
+              launch_attempts: p.facts.launches,
+              turns: p.facts.turnCount,
+              rejected_repeat_runs: p.facts.rejectedRuns,
+              progress_queries: p.facts.queries,
+              progress_writes: p.facts.queries ? p.facts.writes : "UNKNOWN",
+              execution: receipt?.execution?.state ?? "UNKNOWN",
+              turn_state: receipt?.execution?.turn_state ?? "UNKNOWN",
+              exit_code: p.facts.exitCode,
+              forced_exit: p.facts.forcedExit,
+              residual_config_files: await residualConfigs(
+                join(this.root, p.runtime),
+              ),
+            },
           };
-        return { closed, receipt };
+        return closed;
       } finally {
         retireAttempt(
           this.w,
@@ -797,7 +784,7 @@ export class DesktopExecution {
       Array.from(this.instances.values(), (p) => this.close(p)),
     );
     this.instances.clear();
-    if (results.some((r) => r.status === "rejected" || !r.value.closed))
+    if (results.some((r) => r.status === "rejected" || !r.value))
       throw Error("EXECUTION_RELEASE_INCOMPLETE");
   }
 }
@@ -806,6 +793,7 @@ export class DesktopExecution {
 async function residualConfigs(root: string) {
   let count = 0;
   try {
+    assertLocalRoot(root);
     for (const [section, prefix, parts] of [
       ["bridge", "owned-bridge-", ["bridge.json"]],
       ["client", "codex-init-", ["home", "config.toml"]],

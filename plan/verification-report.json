@@ -1481,6 +1481,7 @@
     "W42-EXECUTION-RECOVERY.md",
     "W43-EXECUTION-CENTER.md",
     "W44-RELEASE-CONSISTENCY.md",
+    "W45-REPORT-RECOVERY.md",
     "WINDOWS-ISOLATION-DECISION.md",
     "contracts/core.schema.json",
     "contracts/error-mapping.json",

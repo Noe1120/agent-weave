@@ -17,6 +17,7 @@
    <DockPanel Margin="0,12,0,0">
     <Button DockPanel.Dock="Right" Content="关闭" IsCancel="True"/>
     <Button x:Name="CancelQueued" DockPanel.Dock="Right" Content="取消排队" Click="CancelClick" Visibility="Collapsed" AutomationProperties.AutomationId="CancelQueued"/>
+    <Button x:Name="RetryReport" DockPanel.Dock="Right" Content="重试保存报告" Click="RetryClick" Visibility="Collapsed" AutomationProperties.AutomationId="RetryReleaseReport"/>
     <Button x:Name="OpenTask" DockPanel.Dock="Right" Content="查看任务" Click="OpenClick" Visibility="Collapsed"/>
     <Button x:Name="Older" Content="加载更早记录" HorizontalAlignment="Left" Visibility="Collapsed" Click="OlderClick"/>
    </DockPanel>
@@ -25,7 +26,8 @@
    <StackPanel>
     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
     <TextBlock Margin="0,5" Foreground="{StaticResource Muted}"><Run Text="{Binding Client, Mode=OneWay}"/> · 准备时间 <Run Text="{Binding When, Mode=OneWay}"/> · <Run Text="{Binding RuntimeId, Mode=OneWay}"/></TextBlock>
-    <TextBlock x:Name="Report" AutomationProperties.AutomationId="ExecutionReport"/>
+    <TextBlock x:Name="Report" TextWrapping="Wrap" AutomationProperties.AutomationId="ExecutionReport"/>
+    <TextBlock x:Name="SavedPath" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
    </StackPanel>
   </Border>
   <Grid>
