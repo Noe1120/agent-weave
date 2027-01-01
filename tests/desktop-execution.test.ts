@@ -16,6 +16,7 @@ import { ConnectionRegistry } from "../packages/service/src/connection-registry.
 import {
   attempt,
   changePhase,
+  createAttempt,
   recoverAttempts,
 } from "../packages/service/src/desktop-attempt.ts";
 import { OwnerTaskAuthorizations } from "../packages/service/src/owner-task-authorizations.ts";
@@ -289,6 +290,157 @@ test("owner center scopes queue, cancels only waiting work and retains a redacte
   );
 });
 
+test("history matches visible snapshots literally, scopes searches and rejects invalid filters", async (t) => {
+  const f = setup(t),
+    call = await consoleApi(t, f);
+  const task = f.task(),
+    ref = await f.prepare(task.id);
+  await f.release(ref);
+  const data = attempt(f.store, ref.runtime_id)!.data;
+  const legacy = randomUUID();
+  const old = { ...data, runtime: legacy };
+  delete old.title;
+  delete old.memberName;
+  createAttempt(f.store, { ...old, outcome: "interrupted" });
+  f.cmd("update_draft", {
+    project_id: f.project_id,
+    task_id: task.id,
+    expected_revision: task.revision,
+    assignee_id: f.member.id,
+    title: "修订 50%_! + &",
+    description: "",
+    acceptance: "",
+  });
+  f.cmd("update_member", {
+    project_id: f.project_id,
+    member_id: f.member.id,
+    expected_revision: f.member.revision,
+    name: "归档",
+    role: "test",
+  });
+  const another = f.cmd("create_project", {
+    name: "other",
+    description: "",
+  }).id;
+  const path = `projects/${f.project_id}/executions`;
+  const changed = () => f.store.db.prepare("SELECT total_changes() n").get()!.n;
+  const before = changed();
+  const search = async (q: string, project = f.project_id) => {
+    const result = await call(
+      `projects/${project}/executions?history=1&q=${encodeURIComponent(q)}`,
+    );
+    assert.equal(result.status, 200);
+    return result.data.items.map((x: { runtime_id: string }) => x.runtime_id);
+  };
+  assert.deepEqual(await search("  SAMPLE  "), [ref.runtime_id]);
+  assert.deepEqual(await search("firST"), [ref.runtime_id]);
+  assert.deepEqual(await search("归档"), [legacy]);
+  assert.deepEqual(await search("%_! + &"), [legacy]);
+  assert.deepEqual(await search("%"), [legacy]);
+  assert.deepEqual(await search("_"), [legacy]);
+  assert.deepEqual(await search(ref.runtime_id.toUpperCase()), [
+    ref.runtime_id,
+  ]);
+  assert.deepEqual(await search("sample", another), []);
+  assert.deepEqual(await search(data.grant), []);
+  assert.deepEqual(await search("x' OR 1=1 --"), []);
+  const interrupted = await call(path + "?history=1&filter=interrupted");
+  assert.equal(interrupted.status, 200);
+  assert.deepEqual(
+    interrupted.data.items.map((x: { runtime_id: string }) => x.runtime_id),
+    [legacy],
+  );
+  for (const params of [
+    "q=test",
+    "filter=failed",
+    "history=1&q=",
+    "history=1&q=%20",
+    "history=1&q=%00",
+    "history=1&q=a&q=b",
+    "history=1&filter=pending&filter=failed",
+    "history=1&filter=running",
+    "history=1&q=" + "x".repeat(201),
+  ])
+    assert.equal((await call(path + "?" + params)).status, 400, params);
+  assert.equal(
+    (await call(path + "?history=1&q=sample", undefined, f.csrf, "expired"))
+      .status,
+    401,
+  );
+  assert.equal(changed(), before);
+  assert.deepEqual(f.launches, []);
+});
+
+test("filtered history pages use matching rows across insertions and changes to the cursor report", async (t) => {
+  const f = setup(t),
+    call = await consoleApi(t, f);
+  const ref = await f.prepare(f.task().id);
+  mkdirSync(join(f.root, ref.runtime_id, "release-report.json"));
+  await assert.rejects(f.release(ref), /EXECUTION_REPORT_WRITE_FAILED/);
+  const data = attempt(f.store, ref.runtime_id)!.data;
+  const withoutReport = { ...data };
+  delete withoutReport.report;
+  const ids: string[] = [];
+  f.store.transaction(() => {
+    for (let i = 0; i < 103; i++) {
+      const runtime = randomUUID();
+      ids.unshift(runtime);
+      createAttempt(f.store, {
+        ...data,
+        runtime,
+        title: "编译",
+        outcome: "failed",
+      });
+      createAttempt(f.store, {
+        ...withoutReport,
+        runtime: randomUUID(),
+        title: "编译",
+        outcome: "finished",
+      });
+      createAttempt(f.store, {
+        ...data,
+        runtime: randomUUID(),
+        title: "其他",
+        outcome: "failed",
+      });
+    }
+  });
+  const base = `projects/${f.project_id}/executions?history=1&q=${encodeURIComponent("编译")}`;
+  const page = async (filter: string, cursor?: string) => {
+    const result = await call(
+      base + "&filter=" + filter + (cursor ? "&before=" + cursor : ""),
+    );
+    assert.equal(result.status, 200);
+    return result.data.items.map(
+      (x: { runtime_id: string }) => x.runtime_id,
+    ) as string[];
+  };
+  const first = await call(base + "&filter=pending");
+  assert.equal(first.status, 200);
+  assert.equal(first.data.before, ids[49]);
+  assert.deepEqual(
+    first.data.items.map((x: { runtime_id: string }) => x.runtime_id),
+    ids.slice(0, 50),
+  );
+  assert.deepEqual(await page("failed"), ids.slice(0, 50));
+  const cursor = attempt(f.store, first.data.before)!;
+  cursor.data.report!.file_saved = true;
+  delete cursor.data.report!.pending;
+  f.store.putResource(cursor);
+  createAttempt(f.store, { ...data, runtime: randomUUID(), title: "编译" });
+  assert.deepEqual(
+    await page("pending", first.data.before),
+    ids.slice(50, 100),
+  );
+  const last = await call(base + "&filter=pending&before=" + ids[99]);
+  assert.deepEqual(
+    last.data.items.map((x: { runtime_id: string }) => x.runtime_id),
+    ids.slice(100),
+  );
+  assert.equal(last.data.before, null);
+  assert.deepEqual(f.launches, []);
+});
+
 test("a failed release file write retains the receipt and retries without relaunching", async (t) => {
   const f = setup(t),
     task = f.task();
@@ -367,6 +519,11 @@ test("release history retries a frozen report after database reopen without over
     row.data.report!.file_saved = false;
     store.putResource(row);
     assert.equal((await history()).can_retry, false);
+    const legacy = await call(
+      `projects/${f.project_id}/executions?history=1&filter=pending`,
+    );
+    assert.equal(legacy.status, 200);
+    assert.deepEqual(legacy.data.items, []);
     assert.equal((await call(api, body)).status, 409);
   } finally {
     await engine.dispose();

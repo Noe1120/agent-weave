@@ -11,10 +11,12 @@ public partial class ExecutionCenter : Window
     readonly Func<IWorkspaceApi> api;
     readonly ProjectSnapshot project;
     readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(3) };
-    string? before;
+    readonly DispatcherTimer searchDelay = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    readonly ExecutionList list = new();
     int generation;
     bool closed, busy;
     bool IsHistory => History.IsChecked == true;
+    string Filter => ResultFilter.SelectedValue as string ?? "";
 
     public ExecutionCenter(Window owner, ProjectSnapshot project, Func<IWorkspaceApi> api)
     {
@@ -23,19 +25,40 @@ public partial class ExecutionCenter : Window
         this.project = project;
         this.api = api;
         Title = project.Project.Name + " — 执行中心";
+        Entries.ItemsSource = list.Items;
         Loaded += async (_, _) => await Load();
-        Closed += (_, _) => { closed = true; generation++; poll.Stop(); };
+        Closed += (_, _) => { closed = true; generation++; poll.Stop(); searchDelay.Stop(); };
         History.Checked += SwitchPage;
         History.Unchecked += SwitchPage;
+        ResultFilter.SelectionChanged += SwitchPage;
+        HistorySearch.TextChanged += (_, _) =>
+        {
+            ResetPage();
+            searchDelay.Start();
+        };
+        HistorySearch.KeyDown += async (_, e) =>
+        {
+            if (e.Key != System.Windows.Input.Key.Enter) return;
+            e.Handled = true;
+            await Load();
+        };
+        searchDelay.Tick += async (_, _) => await Load();
         poll.Tick += async (_, _) => await Load();
+    }
+
+    void ResetPage()
+    {
+        generation++;
+        searchDelay.Stop();
+        list.Clear();
+        Counts.Text = Empty.Text = Error.Text = SavedPath.Text = "";
+        Older.Visibility = Visibility.Collapsed;
     }
 
     async void SwitchPage(object sender, RoutedEventArgs e)
     {
-        Entries.ItemsSource = null;
-        before = null;
-        Counts.Text = Empty.Text = "";
-        Older.Visibility = Visibility.Collapsed;
+        HistoryTools.Visibility = IsHistory ? Visibility.Visible : Visibility.Collapsed;
+        ResetPage();
         await Load();
     }
     async void RefreshClick(object sender, RoutedEventArgs e) => await Load();
@@ -45,28 +68,37 @@ public partial class ExecutionCenter : Window
     {
         if (closed || busy) return;
         poll.Stop();
+        searchDelay.Stop();
         var version = ++generation;
-        var path = $"projects/{project.Project.Id}/executions";
-        if (IsHistory) path += "?history=1";
-        if (append && before is not null) path += "&before=" + before;
+        var path = list.Path(project.Project.Id, IsHistory, HistorySearch.Text, Filter, append);
         Older.IsEnabled = false;
         try
         {
             var page = await api().GetAsync<ExecutionPage>(path);
             if (version != generation) return;
             var selected = (Entries.SelectedItem as ExecutionItem)?.RuntimeId;
-            var items = append ? Entries.Items.Cast<ExecutionItem>().Concat(page.Items).ToArray() : page.Items;
-            Entries.ItemsSource = items;
-            Entries.SelectedItem = items.FirstOrDefault(x => x.RuntimeId == selected) ?? items.FirstOrDefault();
-            before = page.Before;
-            Older.Visibility = before is null ? Visibility.Collapsed : Visibility.Visible;
-            Empty.Text = items.Length > 0 ? "" : IsHistory ? "暂无释放记录" : "当前没有执行记录";
-            Counts.Text = IsHistory ? $"已加载 {items.Length} 条" : $"运行中 {items.Count(x => x.Phase == "running")} · 排队 {items.Count(x => x.CanCancel)}";
+            list.Apply(page, append);
+            if (!append || Entries.SelectedItem is null)
+                Entries.SelectedItem = list.Items.FirstOrDefault(x => x.RuntimeId == selected) ?? list.Items.FirstOrDefault();
+            ShowCounts();
             Error.Text = "";
-            if (!IsHistory && items.Any(x => x.Phase is "running" or "queued")) poll.Start();
+            if (!IsHistory && list.Items.Any(x => x.Phase is "running" or "queued")) poll.Start();
         }
         catch (Exception ex) { if (version == generation) Error.Text = FormWindow.Explain(ex); }
         finally { if (version == generation) Older.IsEnabled = true; }
+    }
+
+    void ShowCounts()
+    {
+        var items = list.Items;
+        Older.Visibility = list.Before is null ? Visibility.Collapsed : Visibility.Visible;
+        Counts.Text = IsHistory
+            ? $"已加载 {items.Count} 条"
+            : $"运行中 {items.Count(x => x.Phase == "running")} · 排队 {items.Count(x => x.CanCancel)}";
+        if (!list.IsEmpty) Empty.Text = "";
+        else if (!IsHistory) Empty.Text = "当前没有执行记录";
+        else Empty.Text = Filter.Length > 0 || !string.IsNullOrWhiteSpace(HistorySearch.Text)
+            ? "没有匹配的释放记录" : "暂无释放记录";
     }
 
     void SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -83,7 +115,8 @@ public partial class ExecutionCenter : Window
 
     async void RetryClick(object sender, RoutedEventArgs e)
     {
-        if (busy || !IsHistory || Entries.SelectedItem is not ExecutionItem { Report: { CanRetry: true } report } item) return;
+        if (busy || !IsHistory || Entries.SelectedItem is not ExecutionItem { Report.CanRetry: true } item) return;
+        var index = Entries.SelectedIndex;
         generation++;
         busy = true;
         IsEnabled = false;
@@ -93,11 +126,10 @@ public partial class ExecutionCenter : Window
             var body = JsonSerializer.SerializeToElement(new { project_id = project.Project.Id, runtime_id = item.RuntimeId });
             var saved = await api().PostAsync<ExecutionView>("execution/retry-report", body);
             if (closed) return;
-            var updated = item with { Report = report with { CanRetry = false, FileSaved = true } };
-            var items = Entries.Items.Cast<ExecutionItem>().Select(x => x.RuntimeId == item.RuntimeId ? updated : x).ToArray();
-            Entries.ItemsSource = items;
-            Entries.SelectedItem = updated;
-            Entries.ScrollIntoView(updated);
+            list.ReportSaved(index, Filter == "pending");
+            Entries.SelectedIndex = Math.Min(index, list.Items.Count - 1);
+            if (Entries.SelectedItem is not null) Entries.ScrollIntoView(Entries.SelectedItem);
+            ShowCounts();
             SavedPath.Text = "脱敏报告已保存：" + saved.ReportPath;
         }
         catch (ApiException ex) when (ex.Code == "EXECUTION_REPORT_NOT_PENDING") { Error.Text = "该记录已更新，请刷新释放历史。"; }

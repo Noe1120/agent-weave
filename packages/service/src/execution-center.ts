@@ -3,8 +3,17 @@ import { type Attempt, type ReleaseSummary } from "./desktop-attempt.ts";
 import { reject } from "./workspace-auth.ts";
 import type { WorkspaceService } from "./workspace-service.ts";
 
+export interface HistoryFilters {
+  query: string | null;
+  filter: string | null;
+}
+
+const pendingReport = `json_type(r.data,'$.report.release_completed')='true'
+  AND json_type(r.data,'$.report.file_saved')='false'
+  AND json_type(r.data,'$.report.pending')='object'`;
+
 // Explicit projection. Credentials, client output and local paths stay out of the feed.
-function summary(report: ReleaseSummary | undefined) {
+function summary(report: ReleaseSummary | undefined, canRetry: boolean) {
   if (!report) return null;
   return {
     decision: report.decision,
@@ -14,10 +23,7 @@ function summary(report: ReleaseSummary | undefined) {
     reply_matches: report.reply_matches,
     release_completed: report.release_completed,
     file_saved: report.file_saved ?? null,
-    can_retry:
-      report.release_completed &&
-      report.file_saved === false &&
-      !!report.pending,
+    can_retry: canRetry,
   };
 }
 
@@ -27,13 +33,23 @@ export function executionPage(
   history: boolean,
   before: string | null,
   positions: Map<string, number>,
+  { query, filter }: HistoryFilters = { query: null, filter: null },
 ) {
-  if (!uuid(project) || (before !== null && (!history || !uuid(before))))
+  if (
+    !uuid(project) ||
+    (before !== null && !uuid(before)) ||
+    (!history && (before !== null || query !== null || filter !== null))
+  )
     reject(400, "INVALID_REQUEST");
   const db = w.store.db;
   if (!db.prepare("SELECT 1 FROM workspace_projects WHERE id=?").get(project))
     reject(404, "NOT_FOUND_OR_DENIED");
-  let cursor: number | null = null;
+  const conditions = [
+    "r.project_id=?",
+    "r.kind='desktop_attempt'",
+    "(json_extract(r.data,'$.phase')='released')=?",
+  ];
+  const params: (string | number)[] = [project, Number(history)];
   if (before) {
     const row = db
       .prepare(
@@ -42,19 +58,37 @@ export function executionPage(
       )
       .get(project, "desktop-attempt:" + before);
     if (!row) reject(404, "NOT_FOUND_OR_DENIED");
-    cursor = Number(row.rowid);
+    // Keep the upper bound directly searchable in resources_project, even on deep pages.
+    conditions.push("r.rowid < ?");
+    params.push(Number(row.rowid));
+  }
+  if (filter === "pending") {
+    conditions.push(pendingReport);
+  } else if (filter !== null) {
+    if (!["finished", "failed", "interrupted", "cancelled"].includes(filter))
+      reject(400, "INVALID_REQUEST");
+    conditions.push("json_extract(r.data,'$.outcome')=?");
+    params.push(filter);
+  }
+  if (query !== null) {
+    const text = query.trim();
+    if (!text || query.includes("\0") || Array.from(query).length > 200)
+      reject(400, "INVALID_REQUEST");
+    conditions.push(`(instr(lower(coalesce(json_extract(r.data,'$.title'),d.title)),lower(?))
+      OR instr(lower(coalesce(json_extract(r.data,'$.memberName'),m.name)),lower(?))
+      OR instr(lower(json_extract(r.data,'$.runtime')),lower(?)))`);
+    params.push(text, text, text);
   }
   const pageSize = 50;
   const rows = db
     .prepare(
-      `SELECT r.data,d.title,m.name FROM resources r
+      `SELECT r.data,d.title,m.name,(${pendingReport}) AS can_retry FROM resources r
     JOIN workspace_drafts d ON d.project_id=r.project_id AND d.id=json_extract(r.data,'$.task')
     JOIN workspace_members m ON m.project_id=r.project_id AND m.id=json_extract(r.data,'$.member')
-    WHERE r.project_id=? AND r.kind='desktop_attempt'
-    AND (json_extract(r.data,'$.phase')='released')=? AND (? IS NULL OR r.rowid<?)
+    WHERE ${conditions.join(" AND ")}
     ORDER BY r.rowid DESC LIMIT ?`,
     )
-    .all(project, Number(history), cursor, cursor, history ? pageSize + 1 : -1);
+    .all(...params, history ? pageSize + 1 : -1);
   const more = history && rows.length > pageSize;
   if (more) rows.pop();
   const now = w.now();
@@ -78,7 +112,7 @@ export function executionPage(
           ? end - data.startedAt
           : null,
       queue_position: positions.get(data.runtime) ?? null,
-      report: summary(data.report),
+      report: summary(data.report, row.can_retry === 1),
     };
   });
   if (!history) {

@@ -15,7 +15,7 @@ import type { CodexLauncher } from "./codex-app-server.ts";
 import { loadPinned, type PinnedClient } from "./pinned-clients.ts";
 import { reject } from "./workspace-auth.ts";
 import { uuid } from "./adapter-contract.ts";
-import { executionPage } from "./execution-center.ts";
+import { executionPage, type HistoryFilters } from "./execution-center.ts";
 import { publishReport } from "./release-report.ts";
 import {
   attempt,
@@ -144,6 +144,7 @@ export class DesktopExecution {
     project: string,
     history: boolean,
     before: string | null,
+    filters?: HistoryFilters,
   ) {
     this.w.auth.authorize(owner);
     const positions = new Map<string, number>();
@@ -152,7 +153,7 @@ export class DesktopExecution {
         if (item.project === project)
           positions.set(item.runtime, positions.size + 1);
       }
-    return executionPage(this.w, project, history, before, positions);
+    return executionPage(this.w, project, history, before, positions, filters);
   }
   private findTask(task?: string) {
     if (!task && this.instances.size > 1) reject(400, "TASK_ID_REQUIRED");

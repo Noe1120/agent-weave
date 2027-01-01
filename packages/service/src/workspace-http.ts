@@ -80,7 +80,7 @@ export async function handleWorkspace(
       : req.method !== "GET"
         ? []
         : executions
-          ? ["history", "before"]
+          ? ["history", "before", "q", "filter"]
           : path === "/v1/console/execution"
             ? ["task_id", "since"]
             : authorizations
@@ -229,6 +229,10 @@ export async function handleWorkspace(
         executions[1]!,
         history === "1",
         url.searchParams.get("before"),
+        {
+          query: url.searchParams.get("q"),
+          filter: url.searchParams.get("filter"),
+        },
       ),
     );
     return true;

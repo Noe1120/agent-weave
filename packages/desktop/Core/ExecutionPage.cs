@@ -1,6 +1,47 @@
+using System.Collections.ObjectModel;
+
 namespace Team.Core;
 
 public sealed record ExecutionPage(ExecutionItem[] Items, string? Before);
+
+public sealed class ExecutionList
+{
+    public ObservableCollection<ExecutionItem> Items { get; } = [];
+    public string? Before { get; private set; }
+    public bool IsEmpty => Items.Count == 0 && Before is null;
+
+    public string Path(string project, bool history, string query, string filter, bool append)
+    {
+        var path = $"projects/{project}/executions";
+        if (!history) return path;
+        path += "?history=1";
+        if (!string.IsNullOrWhiteSpace(query)) path += "&q=" + Uri.EscapeDataString(query.Trim());
+        if (filter.Length > 0) path += "&filter=" + Uri.EscapeDataString(filter);
+        if (append && Before is not null) path += "&before=" + Uri.EscapeDataString(Before);
+        return path;
+    }
+
+    public void Clear()
+    {
+        Items.Clear();
+        Before = null;
+    }
+
+    public void Apply(ExecutionPage page, bool append)
+    {
+        if (!append) Clear();
+        foreach (var item in page.Items) Items.Add(item);
+        Before = page.Before;
+    }
+
+    public void ReportSaved(int index, bool pendingOnly)
+    {
+        var item = Items[index];
+        if (item.Report is not { CanRetry: true } report) return;
+        if (pendingOnly) Items.RemoveAt(index);
+        else Items[index] = item with { Report = report with { CanRetry = false, FileSaved = true } };
+    }
+}
 
 public sealed record ExecutionItem(string RuntimeId, string TaskId, string Title, string Member,
     string Target, string Phase, int? QueuePosition, long? DurationMs, long? PreparedAt, ReleaseSummary? Report)

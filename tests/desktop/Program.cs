@@ -160,6 +160,33 @@ Test("execution center distinguishes cancellable queue entries, unknown usage an
     return Task.CompletedTask;
 });
 
+Test("history keeps its filter and cursor across saves and drops both for active executions", () =>
+{
+    var list = new ExecutionList();
+    var report = new ReleaseSummary("consumed", 1, null, true, true, true, false, true);
+    var first = new ExecutionItem("a", "t", "编译", "成员", "codex", "finished", null, 1, 2, report);
+    var second = first with { RuntimeId = "b" };
+    list.Apply(new ExecutionPage([first, second], "b"), false);
+    Check(list.Path("p", true, "  编译 + &%  ", "pending", true) ==
+        "projects/p/executions?history=1&q=%E7%BC%96%E8%AF%91%20%2B%20%26%25&filter=pending&before=b", "Lost or unescaped filter");
+    Check(list.Path("p", true, "  ", "", false) == "projects/p/executions?history=1", "Fresh history must reset its cursor");
+    Check(list.Path("p", false, "编译", "pending", true) == "projects/p/executions", "History leaked into active view");
+    list.ReportSaved(1, true);
+    Check(list.Items.Single() == first && list.Before == "b", "Saving the last matching row must preserve pagination");
+    list.Apply(new ExecutionPage([first with { RuntimeId = "c" }], null), true);
+    Check(list.Items.Select(x => x.RuntimeId).SequenceEqual(["a", "c"]) && list.Before is null, "Older results must append");
+    list.ReportSaved(0, false);
+    Check(list.Items[0].Report is { CanRetry: false, FileSaved: true }, "Ordinary history must keep the saved receipt");
+    list.Apply(new ExecutionPage([second], null), false);
+    Check(list.Items.Single() == second, "Refreshing must replace previous matches");
+    list.Apply(new ExecutionPage([first], "a"), false);
+    list.ReportSaved(0, true);
+    Check(!list.IsEmpty, "Older matches are still available after saving the last loaded row");
+    list.Apply(new ExecutionPage([], null), true);
+    Check(list.IsEmpty, "No matches remain after older pages are exhausted");
+    return Task.CompletedTask;
+});
+
 Test("native host authenticates, preserves workspace semantics and stops its child", async () =>
 {
     var dir = Path.Combine(Path.GetTempPath(), "team-native-" + Guid.NewGuid()); Directory.CreateDirectory(dir);

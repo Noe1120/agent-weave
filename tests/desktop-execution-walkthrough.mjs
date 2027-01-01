@@ -507,6 +507,14 @@ try {
     .body.data.items[0];
   assert.equal(pending.runtime_id, dshId.runtime_id);
   assert.equal(pending.report.can_retry, true);
+  const search = `projects/${project.id}/executions?history=1&q=${encodeURIComponent("dsh 只读")}`;
+  const pendingPath = search + "&filter=pending";
+  const changes = () => store.db.prepare("SELECT total_changes() n").get().n;
+  const beforeSearch = changes();
+  const matching = await call(pendingPath);
+  assert.equal(matching.status, 200);
+  assert.deepEqual(matching.body.data.items, [pending]);
+  assert.equal(changes(), beforeSearch);
   assert.equal(
     (await call(`execution?task_id=${dshTask.id}`)).body.data.phase,
     "report_pending",
@@ -519,6 +527,14 @@ try {
   assert.equal(retry.status, 200);
   const dshDone = retry.body.data.report;
   assert.deepEqual(JSON.parse(readFileSync(dshPath, "utf8")), dshDone);
+  const afterRetry = changes();
+  assert.deepEqual((await call(pendingPath)).body.data.items, []);
+  const completed = (await call(search + "&filter=finished")).body.data.items;
+  assert.equal(completed.length, 1);
+  assert.equal(completed[0].runtime_id, dshId.runtime_id);
+  assert.equal(completed[0].report.file_saved, true);
+  assert.equal(changes(), afterRetry);
+  report.history_search = { pending_before: 1, pending_after: 0, writes: 0 };
   assert.equal(
     (await call(`execution?task_id=${dshTask.id}`)).body.data.state,
     "idle",

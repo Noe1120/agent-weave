@@ -1482,6 +1482,7 @@
     "W43-EXECUTION-CENTER.md",
     "W44-RELEASE-CONSISTENCY.md",
     "W45-REPORT-RECOVERY.md",
+    "W46-EXECUTION-HISTORY.md",
     "WINDOWS-ISOLATION-DECISION.md",
     "contracts/core.schema.json",
     "contracts/error-mapping.json",

@@ -1,6 +1,8 @@
 # 群聊式 Agent 协作平台：实施设计包 v1.6
 
-当前阶段为 [W45 重启后补存释放报告](W45-REPORT-RECOVERY.md)。
+当前阶段为 [W46 执行历史检索和分页](W46-EXECUTION-HISTORY.md)。
+
+此前完成 [W45 重启后补存释放报告](W45-REPORT-RECOVERY.md)。
 
 此前完成 [W44 取消排队与释放报告一致性](W44-RELEASE-CONSISTENCY.md)。
 
