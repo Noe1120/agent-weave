@@ -64,7 +64,7 @@ interface Prepared extends DraftBinding {
     replyMatches: boolean | "UNKNOWN";
   };
   releasing?: boolean;
-  reportPending?: boolean;
+  reportState?: "pending" | "saved";
   closing?: Promise<boolean>;
 }
 const controlActions: Action[] = [
@@ -215,6 +215,10 @@ export class DesktopExecution {
           state: "idle" as const,
         }
       );
+    if (p.reportState === "saved") {
+      const blocked = blockedTask(this.w.store, p.task);
+      if (blocked) return blocked;
+    }
     // Until the owner approves there is no decision record, which is not an error.
     const started = p.phase !== "prepared" && p.phase !== "invited";
     const receipt = started
@@ -222,7 +226,8 @@ export class DesktopExecution {
       : null;
     return {
       state: started ? ("started" as const) : ("prepared" as const),
-      phase: p.reportPending ? ("report_pending" as const) : p.phase,
+      phase:
+        p.reportState === "pending" ? ("report_pending" as const) : p.phase,
       stale: !currentDraft(this.w.store, p),
       project_id: p.project,
       task_id: p.task,
@@ -675,14 +680,20 @@ export class DesktopExecution {
     fields(value, ["runtime_id"]);
     const p = this.current(value);
     return this.exclusive(p.task, async () => {
+      // A saved report can coexist with a retained instance only when exit is unconfirmed.
+      if (p.reportState === "saved")
+        reject(409, "EXECUTION_RELEASE_INCOMPLETE");
       if (p.phase === "queued" && !p.closing)
         new OwnerTaskAuthorizations(this.w).revoke(owner, csrf, {
           project_id: p.project,
           runtime_id: p.runtime,
         });
       await this.close(p, true);
-      p.reportPending = true;
-      return this.saveReport(p.runtime);
+      p.reportState = "pending";
+      const saved = await this.saveReport(p.runtime);
+      if (!saved.report.release_completed)
+        reject(409, "EXECUTION_RELEASE_INCOMPLETE");
+      return { state: "idle" as const, ...saved };
     });
   }
   async retryReport(owner: string, csrf: string, value: unknown) {
@@ -695,21 +706,29 @@ export class DesktopExecution {
     const row = attempt(this.w.store, runtime_id);
     if (row?.project_id !== project_id || row.data.project !== project_id)
       reject(404, "NOT_FOUND_OR_DENIED");
-    if (row.data.phase !== "released" || !row.data.report?.release_completed)
-      reject(409, "EXECUTION_REPORT_NOT_PENDING");
-    return this.exclusive(row.data.task, () => this.saveReport(runtime_id));
+    return this.exclusive(row.data.task, async () => {
+      const saved = await this.saveReport(runtime_id);
+      if (saved.report.release_completed)
+        return { state: "idle" as const, ...saved };
+      return {
+        state: "blocked" as const,
+        phase: "unknown" as const,
+        project_id,
+        task_id: row.data.task,
+        blocking_task_id: row.data.task,
+        ...saved,
+      };
+    });
   }
   private async saveReport(runtime: string) {
     const saved = await publishReport(this.w.store, this.root, runtime);
     const p = this.instances.get(runtime);
-    if (p) p.reportPending = false;
-    if (!saved.report.release_completed)
-      reject(409, "EXECUTION_RELEASE_INCOMPLETE");
-    if (p) {
+    if (p) p.reportState = "saved";
+    if (p && saved.report.release_completed) {
       this.instances.delete(runtime);
       for (const wake of p.listeners) wake();
     }
-    return { state: "idle" as const, ...saved };
+    return saved;
   }
   private current(value: unknown) {
     const id = (value as { runtime_id: unknown }).runtime_id;

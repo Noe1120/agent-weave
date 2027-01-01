@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { link, lstat, open, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { assertLocalRoot } from "./broker-paths.ts";
-import { attempt, type Attempt } from "./desktop-attempt.ts";
+import { attempt, canRetryReport, type Attempt } from "./desktop-attempt.ts";
 import { nextRevision } from "./domain.ts";
 import type { Store } from "./store.ts";
 import { reject } from "./workspace-auth.ts";
@@ -18,7 +18,7 @@ const status = (value: string, allowed: string[]) =>
 function projectReport(data: Attempt) {
   const summary = data.report;
   const facts = summary?.pending;
-  if (!summary || summary.file_saved !== false || !facts)
+  if (!summary || !facts || !canRetryReport(data))
     reject(409, "EXECUTION_REPORT_NOT_PENDING");
   return {
     release_completed: summary.release_completed === true,
@@ -131,11 +131,7 @@ export async function publishReport(
   runtime: string,
 ) {
   const row = attempt(store, runtime);
-  if (
-    !row ||
-    row.data.runtime !== runtime ||
-    !["released", "unknown"].includes(row.data.phase)
-  )
+  if (!row || row.data.runtime !== runtime)
     reject(409, "EXECUTION_RELEASE_INCOMPLETE");
   const report = projectReport(row.data);
   const path = join(root, runtime, "release-report.json");

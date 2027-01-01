@@ -24,6 +24,7 @@ import { DesktopExecution } from "../dist/packages/service/src/desktop-execution
 import {
   recoverAttempts,
   attempt,
+  retireAttempt,
 } from "../dist/packages/service/src/desktop-attempt.js";
 import { OwnerTaskAuthorizations } from "../dist/packages/service/src/owner-task-authorizations.js";
 
@@ -540,6 +541,9 @@ try {
     "idle",
   );
   report.dsh_report_recovered = true;
+  const releasedDsh = attempt(store, dshId.runtime_id).data;
+  for (const grant of [releasedDsh.grant, releasedDsh.readGrant])
+    assert.equal(store.getGrant(grant)?.state, "revoked");
   assert.equal(dshDone.launch_attempts_after_prepare, 0);
   assert.equal(dshDone.launch_attempts, 1);
   assert.equal(dshDone.task_reads, 1);
@@ -632,6 +636,56 @@ try {
     assert.equal(redeem.status, 401);
   }
   report.member_invite_reinvite_revoke = true;
+  // Simulate the persisted unknown-exit boundary on a fresh, unapproved task.
+  const blockedId = (await prepare(unused.id)).body.data.runtime_id;
+  const blockedRef = { runtime_id: blockedId };
+  const blockedPath = join(
+    temp.directory,
+    "execution",
+    blockedId,
+    "release-report.json",
+  );
+  writeFileSync(blockedPath, "occupied");
+  retireAttempt(w, blockedId, "unknown");
+  assert.equal(
+    (await call("execution/release", blockedRef)).body.code,
+    "EXECUTION_REPORT_WRITE_FAILED",
+  );
+  const currentPath = `projects/${project.id}/executions`;
+  const blockedItem = (await call(currentPath)).body.data.items[0];
+  assert.equal(blockedItem.phase, "unknown");
+  assert.equal(blockedItem.report.can_retry, true);
+  renameSync(blockedPath, blockedPath + ".fixture");
+  const recovered = await call("execution/retry-report", {
+    project_id: project.id,
+    ...blockedRef,
+  });
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.body.data.state, "blocked");
+  const file = JSON.parse(readFileSync(blockedPath, "utf8"));
+  assert.equal(file.release_completed, false);
+  assert.equal(file.exit_observed, "UNKNOWN");
+  assert.equal(file.launch_attempts, 0);
+  const blocker = attempt(store, blockedId).data;
+  assert.equal(store.getRun(blocker.run).state, "unknown");
+  assert.equal(store.getGrant(blocker.grant).state, "revoked");
+  assert.equal(store.getGrant(blocker.readGrant), undefined);
+  const beforeBlockedReads = changes();
+  assert.equal(
+    (await call(`execution?task_id=${unused.id}`)).body.data.state,
+    "blocked",
+  );
+  assert.equal(
+    (await call(currentPath)).body.data.items[0].report.can_retry,
+    false,
+  );
+  assert.ok(
+    !(await call(currentPath + "?history=1")).body.data.items.some(
+      (x) => x.runtime_id === blockedId,
+    ),
+  );
+  assert.equal(changes(), beforeBlockedReads);
+  report.blocked_report_saved = true;
   report.native_clients_started = 0;
   report.model_calls = 0;
   console.log(JSON.stringify(report, null, 2));

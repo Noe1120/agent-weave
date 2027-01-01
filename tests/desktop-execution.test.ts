@@ -18,6 +18,7 @@ import {
   changePhase,
   createAttempt,
   recoverAttempts,
+  retireAttempt,
 } from "../packages/service/src/desktop-attempt.ts";
 import { OwnerTaskAuthorizations } from "../packages/service/src/owner-task-authorizations.ts";
 import { tempWorkspace } from "./temp.ts";
@@ -557,6 +558,106 @@ test("retry confirms an already published report after SQLite confirmation faile
   assert.equal(final.mtimeNs, initial.mtimeNs);
   assert.equal(attempt(f.store, ref.runtime_id)?.data.report?.file_saved, true);
   assert.deepEqual(f.launches, []);
+});
+
+test("retrying a blocked report after restart leaves the task and assignee fenced", async (t) => {
+  const f = setup(t);
+  const task = f.task(),
+    sibling = f.task();
+  const ref = await f.prepare(task.id);
+  await f.invite(ref);
+  const id = ref.runtime_id;
+  const path = join(f.root, id, "release-report.json");
+  mkdirSync(path);
+  const prepared = attempt(f.store, id)!.data;
+  // Invitations reserve a read-grant ID. Issuance requires an approved turn.
+  assert.equal(f.store.getGrant(prepared.readGrant), undefined);
+  assert.equal(f.store.getGrant(prepared.grant)?.state, "active");
+  // The run already lost its exit proof before the owner requested release.
+  retireAttempt(f.w, id, "unknown");
+  await assert.rejects(f.release(ref), /EXECUTION_REPORT_WRITE_FAILED/);
+  const inconsistent = attempt(f.store, id)!;
+  inconsistent.data.report!.release_completed = true;
+  f.store.putResource(inconsistent);
+  await assert.rejects(f.release(ref), /EXECUTION_REPORT_NOT_PENDING/);
+  inconsistent.data.report!.release_completed = false;
+  f.store.putResource(inconsistent);
+  await f.engine.dispose();
+  f.store.close();
+  const store = new Store(f.db);
+  const w = new WorkspaceService(store);
+  recoverAttempts(w);
+  const engine = new DesktopExecution(w, {
+    root: f.root,
+    clientsFile: f.clientsFile,
+  });
+  const session = w.auth.pair(w.auth.newPairing().code);
+  try {
+    const call = await consoleApi(t, { store, w, engine, ...session });
+    const active = `projects/${f.project_id}/executions`;
+    const retry = "execution/retry-report";
+    const payload = { project_id: f.project_id, ...ref };
+    const item = async () => (await call(active)).data.items[0];
+    assert.equal((await item()).phase, "unknown");
+    assert.equal((await item()).report.can_retry, true);
+    assert.equal((await call(retry, payload, "invalid")).status, 403);
+    assert.equal(
+      (await call(retry, { ...payload, project_id: randomUUID() })).status,
+      404,
+    );
+    const row = attempt(store, id)!;
+    row.data.report!.release_completed = true;
+    store.putResource(row);
+    assert.equal((await item()).report.can_retry, false);
+    assert.equal((await call(retry, payload)).status, 409);
+    row.data.report!.release_completed = false;
+    store.putResource(row);
+    assert.equal(
+      (await call(retry, payload)).code,
+      "EXECUTION_REPORT_WRITE_FAILED",
+    );
+    renameSync(path, path + ".fixture");
+    const result = await call(retry, payload);
+    assert.equal(result.status, 200);
+    assert.equal(result.data.state, "blocked");
+    assert.equal(result.data.blocking_task_id, task.id);
+    const saved = JSON.parse(readFileSync(path, "utf8"));
+    assert.equal(saved.release_completed, false);
+    assert.equal(saved.exit_observed, "UNKNOWN");
+    assert.equal(saved.launch_attempts, 0);
+    assert.equal((await item()).report.file_saved, true);
+    assert.equal((await item()).report.can_retry, false);
+    assert.deepEqual((await call(active + "?history=1")).data.items, []);
+    assert.equal((await call(retry, payload)).status, 409);
+    recoverAttempts(w);
+    assert.equal(store.getRun(row.data.run)?.state, "unknown");
+    assert.equal(store.getGrant(row.data.grant)?.state, "revoked");
+    assert.equal(store.getGrant(row.data.readGrant), undefined);
+    for (const target of [task, sibling]) {
+      const status = (await call("execution?task_id=" + target.id)).data;
+      assert.equal(status.state, "blocked");
+      assert.equal(status.blocking_task_id, task.id);
+    }
+    assert.deepEqual(f.launches, []);
+  } finally {
+    await engine.dispose();
+    store.close();
+  }
+});
+
+test("a repeated release cannot put a confirmed blocked report back into the retry state", async (t) => {
+  const f = setup(t);
+  const task = f.task();
+  const ref = await f.prepare(task.id);
+  retireAttempt(f.w, ref.runtime_id, "unknown");
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(f.release(ref), /EXECUTION_RELEASE_INCOMPLETE/);
+    assert.equal(f.engine.view(f.token, task.id).state, "blocked");
+    assert.equal(
+      attempt(f.store, ref.runtime_id)?.data.report?.file_saved,
+      true,
+    );
+  }
 });
 
 test("a cancelled draft can be prepared again with a new identity", async (t) => {

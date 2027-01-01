@@ -47,6 +47,12 @@ public sealed record ExecutionItem(string RuntimeId, string TaskId, string Title
     string Target, string Phase, int? QueuePosition, long? DurationMs, long? PreparedAt, ReleaseSummary? Report)
 {
     public bool CanCancel => Phase == "queued" && QueuePosition > 0;
+    public bool CanRetryReport => Report is { CanRetry: true, FileSaved: false } && Phase switch
+    {
+        "unknown" => !Report.ReleaseCompleted,
+        "finished" or "failed" or "cancelled" or "interrupted" or "released" => Report.ReleaseCompleted,
+        _ => false
+    };
     public string Status => Phase switch
     {
         "prepared" => "已准备",

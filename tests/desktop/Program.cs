@@ -157,6 +157,12 @@ Test("execution center distinguishes cancellable queue entries, unknown usage an
     Check(!report.CanRetry, "Older summaries cannot recreate missing observations");
     var pending = JsonSerializer.Deserialize<ReleaseSummary>("""{"decision":"revoked","task_reads":0,"release_completed":true,"file_saved":false,"can_retry":true}""", ApiClient.Json)!;
     Check(pending.CanRetry, "Pending release must offer file recovery");
+    var blocked = item with { Phase = "unknown", QueuePosition = null,
+        Report = pending with { ReleaseCompleted = false } };
+    Check(blocked.CanRetryReport && !blocked.CanCancel, "An incomplete report can be saved without releasing the task");
+    Check(!(blocked with { Report = pending }).CanRetryReport, "Reject an inconsistent blocked receipt");
+    Check(!(running with { Report = pending }).CanRetryReport, "A live task cannot be retried as a report");
+    Check((item with { Phase = "cancelled", Report = pending }).CanRetryReport, "Cancelled tasks retain report recovery");
     return Task.CompletedTask;
 });
 

@@ -64,6 +64,20 @@ export interface ReleaseSummary {
   };
 }
 
+export function canRetryReport({ phase, report }: Attempt) {
+  if (
+    report?.file_saved !== false ||
+    !report.pending ||
+    typeof report.pending !== "object" ||
+    Array.isArray(report.pending)
+  )
+    return false;
+  return (
+    (phase === "released" && report.release_completed === true) ||
+    (phase === "unknown" && report.release_completed === false)
+  );
+}
+
 export function currentDraft(store: Store, binding: DraftBinding) {
   return !!store.db
     .prepare(

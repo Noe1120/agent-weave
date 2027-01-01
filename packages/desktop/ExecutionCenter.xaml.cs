@@ -82,10 +82,15 @@ public partial class ExecutionCenter : Window
                 Entries.SelectedItem = list.Items.FirstOrDefault(x => x.RuntimeId == selected) ?? list.Items.FirstOrDefault();
             ShowCounts();
             Error.Text = "";
-            if (!IsHistory && list.Items.Any(x => x.Phase is "running" or "queued")) poll.Start();
+            ResumePolling();
         }
         catch (Exception ex) { if (version == generation) Error.Text = FormWindow.Explain(ex); }
         finally { if (version == generation) Older.IsEnabled = true; }
+    }
+
+    void ResumePolling()
+    {
+        if (!closed && !IsHistory && list.Items.Any(x => x.Phase is "running" or "queued")) poll.Start();
     }
 
     void ShowCounts()
@@ -107,7 +112,7 @@ public partial class ExecutionCenter : Window
         Details.DataContext = item;
         Details.Visibility = item is null ? Visibility.Collapsed : Visibility.Visible;
         CancelQueued.Visibility = !IsHistory && item?.CanCancel == true ? Visibility.Visible : Visibility.Collapsed;
-        RetryReport.Visibility = IsHistory && item?.Report?.CanRetry == true ? Visibility.Visible : Visibility.Collapsed;
+        RetryReport.Visibility = item?.CanRetryReport == true ? Visibility.Visible : Visibility.Collapsed;
         SavedPath.Text = "";
         OpenTask.Visibility = !IsHistory && item is not null ? Visibility.Visible : Visibility.Collapsed;
         Report.Text = item?.Report?.Detail ?? (IsHistory ? "未记录脱敏摘要" : "");
@@ -115,7 +120,8 @@ public partial class ExecutionCenter : Window
 
     async void RetryClick(object sender, RoutedEventArgs e)
     {
-        if (busy || !IsHistory || Entries.SelectedItem is not ExecutionItem { Report.CanRetry: true } item) return;
+        if (busy || Entries.SelectedItem is not ExecutionItem { CanRetryReport: true } item) return;
+        poll.Stop();
         var index = Entries.SelectedIndex;
         generation++;
         busy = true;
@@ -126,16 +132,22 @@ public partial class ExecutionCenter : Window
             var body = JsonSerializer.SerializeToElement(new { project_id = project.Project.Id, runtime_id = item.RuntimeId });
             var saved = await api().PostAsync<ExecutionView>("execution/retry-report", body);
             if (closed) return;
-            list.ReportSaved(index, Filter == "pending");
+            list.ReportSaved(index, IsHistory && Filter == "pending");
             Entries.SelectedIndex = Math.Min(index, list.Items.Count - 1);
             if (Entries.SelectedItem is not null) Entries.ScrollIntoView(Entries.SelectedItem);
             ShowCounts();
-            SavedPath.Text = "脱敏报告已保存：" + saved.ReportPath;
+            SavedPath.Text = (saved.Blocked ? "退出仍待核实，脱敏报告已保存：" : "脱敏报告已保存：") + saved.ReportPath;
         }
-        catch (ApiException ex) when (ex.Code == "EXECUTION_REPORT_NOT_PENDING") { Error.Text = "该记录已更新，请刷新释放历史。"; }
+        catch (ApiException ex) when (ex.Code == "EXECUTION_REPORT_NOT_PENDING") { Error.Text = "该记录已更新，请刷新列表。"; }
         catch (ApiException ex) when (ex.Code == "EXECUTION_REPORT_WRITE_FAILED") { Error.Text = "请检查执行目录是否可写或已有同名文件，再重试保存。"; }
         catch (Exception ex) { Error.Text = FormWindow.Explain(ex); }
-        finally { busy = false; IsEnabled = true; Older.IsEnabled = true; }
+        finally
+        {
+            busy = false;
+            IsEnabled = true;
+            Older.IsEnabled = true;
+            ResumePolling();
+        }
     }
 
     async void OpenClick(object sender, RoutedEventArgs e)

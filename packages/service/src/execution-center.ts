@@ -1,5 +1,5 @@
 import { uuid } from "./adapter-contract.ts";
-import { type Attempt, type ReleaseSummary } from "./desktop-attempt.ts";
+import { canRetryReport, type Attempt } from "./desktop-attempt.ts";
 import { reject } from "./workspace-auth.ts";
 import type { WorkspaceService } from "./workspace-service.ts";
 
@@ -8,12 +8,13 @@ export interface HistoryFilters {
   filter: string | null;
 }
 
-const pendingReport = `json_type(r.data,'$.report.release_completed')='true'
+const pendingHistoryReport = `json_type(r.data,'$.report.release_completed')='true'
   AND json_type(r.data,'$.report.file_saved')='false'
   AND json_type(r.data,'$.report.pending')='object'`;
 
 // Explicit projection. Credentials, client output and local paths stay out of the feed.
-function summary(report: ReleaseSummary | undefined, canRetry: boolean) {
+function summary(data: Attempt) {
+  const { report } = data;
   if (!report) return null;
   return {
     decision: report.decision,
@@ -23,7 +24,7 @@ function summary(report: ReleaseSummary | undefined, canRetry: boolean) {
     reply_matches: report.reply_matches,
     release_completed: report.release_completed,
     file_saved: report.file_saved ?? null,
-    can_retry: canRetry,
+    can_retry: canRetryReport(data),
   };
 }
 
@@ -63,7 +64,7 @@ export function executionPage(
     params.push(Number(row.rowid));
   }
   if (filter === "pending") {
-    conditions.push(pendingReport);
+    conditions.push(pendingHistoryReport);
   } else if (filter !== null) {
     if (!["finished", "failed", "interrupted", "cancelled"].includes(filter))
       reject(400, "INVALID_REQUEST");
@@ -82,7 +83,7 @@ export function executionPage(
   const pageSize = 50;
   const rows = db
     .prepare(
-      `SELECT r.data,d.title,m.name,(${pendingReport}) AS can_retry FROM resources r
+      `SELECT r.data,d.title,m.name FROM resources r
     JOIN workspace_drafts d ON d.project_id=r.project_id AND d.id=json_extract(r.data,'$.task')
     JOIN workspace_members m ON m.project_id=r.project_id AND m.id=json_extract(r.data,'$.member')
     WHERE ${conditions.join(" AND ")}
@@ -112,7 +113,7 @@ export function executionPage(
           ? end - data.startedAt
           : null,
       queue_position: positions.get(data.runtime) ?? null,
-      report: summary(data.report, row.can_retry === 1),
+      report: summary(data),
     };
   });
   if (!history) {
